@@ -1,0 +1,61 @@
+data_dir: /var/lib/vector
+
+sources:
+  nginx_s3:
+    type: file
+    include:
+      - /var/log/nginx/s3-access.log
+      - /var/log/nginx/s3-access.log.1
+    read_from: beginning
+
+transforms:
+  parse_nginx:
+    type: remap
+    inputs: [nginx_s3]
+    drop_on_error: true
+    drop_on_abort: true
+    reroute_dropped: true
+    source: |
+      . = parse_json!(.message)
+      epoch_ms = to_int!(replace(string!(.timestamp), ".", ""))
+      .timestamp = from_unix_timestamp!(epoch_ms, unit: "milliseconds")
+      .status = to_int!(.status)
+      .request_length = to_int!(.request_length)
+      .body_bytes_sent = to_int!(.body_bytes_sent)
+      .request_time = to_float!(.request_time)
+
+sinks:
+  clickhouse:
+    type: clickhouse
+    inputs: [parse_nginx]
+    endpoint: "${CLICKHOUSE_ENDPOINT}"
+    database: nginx_logs
+    table: access_logs
+    auth:
+      strategy: basic
+      user: vector_writer
+      password: "${CLICKHOUSE_PASSWORD}"
+    compression: gzip
+    date_time_best_effort: true
+    skip_unknown_fields: false
+    acknowledgements:
+      enabled: true
+    batch:
+      max_events: 10000
+      max_bytes: 10485760
+      timeout_secs: 5
+    buffer:
+      type: disk
+      max_size: 10737418240
+      when_full: block
+    healthcheck:
+      enabled: true
+
+  invalid_logs:
+    type: file
+    inputs: [parse_nginx.dropped]
+    path: /var/lib/vector/invalid-nginx-%Y-%m-%d.json
+    encoding:
+      codec: json
+    acknowledgements:
+      enabled: true
