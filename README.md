@@ -24,93 +24,22 @@ flowchart LR
 | `vector/vector.yaml` | File collection, VRL parsing, ClickHouse sink and disk buffer |
 | `grafana/nginx-s3-dashboard.json` | Importable Grafana dashboard, 11 panels, 5 filters |
 
-## 1. Prerequisites
+## Manual installation branch
 
-- Two dedicated Ubuntu 22.04 hosts, with root access, synchronized clocks, and a private network. Nginx and the S3 proxy must already work.
-- Existing Grafana with the official ClickHouse plugin v4 or compatible newer release.
-- Example IPs: ClickHouse `10.10.10.10`, Nginx `10.10.10.11`, Grafana `10.10.10.20` (Grafana can be on an existing host; use its actual source IP).
-- Before installation, restrict inbound TCP 8123 to Nginx, TCP 9000 to Grafana; deny other remote access at the firewall. The scripts do not alter firewall policies or enable TLS.
-- These are dedicated-host installers, not migration scripts for an existing production ClickHouse or Vector installation. Review upstream package scripts before execution.
+This branch documents a manual, checkpoint-based lab deployment. Do not run the repository's automated installers during the initial test.
 
-## 2. ClickHouse server
+1. Read [MANUAL_INSTALL.md](MANUAL_INSTALL.md) and execute each block on the indicated host.
+2. Use [TESTING.md](TESTING.md) to record pass/fail results and deviations.
+3. After acceptance, compare the working configuration with the scripts on [main](https://github.com/ryanit-sys/clickhouse-nginx/tree/main). Test automation on fresh VMs.
 
-```bash
-git clone https://github.com/ryanit-sys/clickhouse-nginx.git
+The existing schema, Nginx format, Vector configuration, dashboard and installer scripts are retained unchanged for comparison. The manual guide uses the updated official Vector APT repository bootstrap following the signing-key change on 2026-12-08.
+
+## Quick start
+
+~~~bash
+git clone --branch manual-install --single-branch https://github.com/ryanit-sys/clickhouse-nginx.git
 cd clickhouse-nginx
-sudo bash scripts/install-clickhouse.sh 10.10.10.10 10.10.10.11 10.10.10.20
-```
+~~~
 
-Set a strong local `default` user password if prompted during package installation. Enter it again when the client initializes SQL. The script installs from the LTS repository, restricts the local admin to loopback, and creates an INSERT-only writer and SELECT-only Grafana reader restricted by source IP. It generates separate random 48-character hex passwords.
+Follow the manual guide. No installation command is executed by cloning.
 
-Read credentials privately on ClickHouse: `sudo cat /root/clickhouse-nginx.credentials`. Transfer only the relevant password using a secure channel; do not paste credentials into GitHub or logs. On reruns the same credentials are reused. The schema is created if absent, not migrated; existing installations may have conflicting configuration or privileges.
-
-## 3. Nginx server
-
-```bash
-git clone https://github.com/ryanit-sys/clickhouse-nginx.git
-cd clickhouse-nginx
-sudo bash scripts/configure-vector.sh http://10.10.10.10:8123
-```
-
-Enter `VECTOR_PASSWORD` from the ClickHouse credentials file. The script installs the JSON format and Vector, sets log read permissions, validates configuration and enables the service. It intentionally does not rewrite the existing S3 virtual host.
-
-Add the following directive inside your existing S3 `server` block (or the relevant `location` if it overrides logging):
-
-```nginx
-access_log /var/log/nginx/s3-access.log s3_json;
-```
-
-Optional correlation headers (review existing header inheritance first): `proxy_set_header X-Request-ID $request_id;` and `add_header X-Request-ID $request_id always;`. Do not change the signed Host or URI used by the S3 backend. Nginx generates its own request ID and logs the upstream `x-amz-request-id` when present. For a trusted reverse proxy, configure `set_real_ip_from` and `real_ip_header` explicitly; do not trust arbitrary client headers.
-
-```bash
-sudo nginx -t && sudo systemctl reload nginx
-sudo tail -f /var/log/nginx/s3-access.log | jq .
-sudo journalctl -u vector -f
-sudo -u vector test -r /var/log/nginx/s3-access.log
-sudo logrotate -d /etc/logrotate.d/nginx
-```
-
-Ubuntu's standard Nginx logrotate typically covers `/var/log/nginx/*.log`, using rename/reopen and delaycompress. Verify the actual rules, file owner/group (`adm`), retention and rotation behavior. Do not create overlapping logrotate rules or use copytruncate. Vector reads the active log and first rotated file; prolonged outages beyond local retention can lose data.
-
-## 4. Verify ingestion
-
-Generate a request through the actual S3 endpoint, then on ClickHouse:
-
-```bash
-clickhouse-client --password
-```
-```sql
-SELECT timestamp, node, host, method, uri, status, request_id, s3_request_id
-FROM nginx_logs.access_logs ORDER BY timestamp DESC LIMIT 10;
-
-SELECT node, count(), max(timestamp) AS last_log
-FROM nginx_logs.access_logs GROUP BY node;
-
-SELECT formatReadableSize(sum(bytes_on_disk)) AS disk_usage, sum(rows) AS rows
-FROM system.parts WHERE active AND database = 'nginx_logs';
-```
-
-## 5. Grafana
-
-Install the official `grafana-clickhouse-datasource` plugin (e.g. `grafana cli plugins install grafana-clickhouse-datasource`, then restart Grafana; use the appropriate installation method for your deployment). Add a ClickHouse data source: host `10.10.10.10`, port `9000`, Native protocol, username `grafana_reader`, its generated password, database `nginx_logs`. Save & test.
-
-Import `grafana/nginx-s3-dashboard.json` via Dashboards > New > Import and choose the ClickHouse data source. The dashboard includes requests, errors, latency percentiles, response bytes, top IPs/paths, upstream errors and a request trace table. Filter by host, client IP, HTTP status, Nginx request ID or S3 request ID; leave fields empty for all. The time range still applies to exact ID searches.
-
-## 6. Troubleshooting and operational limits
-
-- If no data arrives, check `nginx -T`, file ownership, `journalctl -u vector`, connectivity to TCP 8123 and ClickHouse user source-IP restrictions. Vector healthcheck errors may indicate connectivity or authentication problems.
-- Test an outage in a lab: stop ClickHouse, generate requests, verify Vector buffering, restart ClickHouse and check request IDs arrive. Check duplicate IDs, log rotation and agent restarts. Delivery is not exactly-once.
-- A 10 GiB disk buffer with backpressure reduces loss but is finite. Monitor disk usage, rejected inserts, invalid events and ingestion delay. Invalid event files under `/var/lib/vector/invalid-nginx-*.json` require monitoring and retention. No automatic cleanup is included.
-- Access logs exclude authorization headers and query strings, but object paths, IPs and user agents may contain sensitive data. Review retention, access control and separate existing error/access logs. HTTP/native connections are unencrypted; configure verified TLS (8443/9440) before use on untrusted networks.
-- Default retention is 90 days (TTL deletion is asynchronous); measure actual bytes per day and leave headroom for merges. Single-node ClickHouse is a single point of failure; arrange backups and restore tests.
-- Request tracing means ID correlation across logs, not OpenTelemetry distributed spans. Dashboard SQL assumes the bundled schema; use Grafana's trusted users and restrict data source access.
-- This baseline is not end-to-end validated against your hosts. Package versions are not pinned; validate in a lab before production.
-
-## References
-
-- https://packages.clickhouse.com/
-- https://vector.dev/docs/setup/installation/package-managers/apt/
-- https://vector.dev/docs/reference/configuration/sinks/clickhouse/
-- https://vector.dev/docs/reference/configuration/sources/file/
-- https://nginx.org/en/docs/http/ngx_http_log_module.html
-- https://grafana.com/docs/plugins/grafana-clickhouse-datasource/latest/
