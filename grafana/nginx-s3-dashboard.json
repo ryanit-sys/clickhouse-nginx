@@ -26,7 +26,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -35,59 +35,50 @@
   "templating": {
     "list": [
       {
-        "name": "host",
-        "label": "S3 host",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
+        "name": "s3_gateway",
+        "label": "S3 Gateway",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CLICKHOUSE}"
         },
-        "hide": 0
+        "query": "SELECT DISTINCT node FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND node != '' ORDER BY node",
+        "definition": "SELECT DISTINCT node FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND node != '' ORDER BY node",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        },
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
       },
       {
-        "name": "client_ip",
-        "label": "Client IP",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
+        "name": "domain",
+        "label": "Domain",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CLICKHOUSE}"
         },
-        "hide": 0
-      },
-      {
-        "name": "status",
-        "label": "HTTP status",
-        "type": "textbox",
-        "query": "",
+        "query": "SELECT DISTINCT host FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND host != '' ORDER BY host",
+        "definition": "SELECT DISTINCT host FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND host != '' ORDER BY host",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
         "current": {
-          "text": "",
-          "value": ""
+          "text": "All",
+          "value": "$__all",
+          "selected": true
         },
-        "hide": 0
-      },
-      {
-        "name": "request_id",
-        "label": "Nginx request ID",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
-        },
-        "hide": 0
-      },
-      {
-        "name": "s3_request_id",
-        "label": "S3 request ID",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
-        },
-        "hide": 0
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
       }
     ]
   },
@@ -117,7 +108,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring})"
+          "rawSql": "SELECT count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain)"
         }
       ],
       "fieldConfig": {
@@ -164,7 +155,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT if(count()=0,0,100.0*countIf(status>=500 AND status<600)/count()) AS error_rate FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring})"
+          "rawSql": "SELECT if(count()=0,0,100.0*countIf(status>=500 AND status<600)/count()) AS error_rate FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain)"
         }
       ],
       "fieldConfig": {
@@ -211,7 +202,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT quantileTDigest(0.95)(request_time)*1000 AS latency_ms FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring})"
+          "rawSql": "SELECT quantileTDigest(0.95)(request_time)*1000 AS latency_ms FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain)"
         }
       ],
       "fieldConfig": {
@@ -258,7 +249,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring})"
+          "rawSql": "SELECT sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain)"
         }
       ],
       "fieldConfig": {
@@ -305,7 +296,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(timestamp) AS time, count()/greatest($__interval_s,1) AS rps FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(timestamp) AS time, count()/greatest($__interval_s,1) AS rps FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -341,7 +332,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(timestamp) AS time, countIf(status>=200 AND status<300) AS `2xx`, countIf(status>=300 AND status<400) AS `3xx`, countIf(status>=400 AND status<500) AS `4xx`, countIf(status>=500 AND status<600) AS `5xx` FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(timestamp) AS time, countIf(status>=200 AND status<300) AS `2xx`, countIf(status>=300 AND status<400) AS `3xx`, countIf(status>=400 AND status<500) AS `4xx`, countIf(status>=500 AND status<600) AS `5xx` FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -377,7 +368,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(timestamp) AS time, quantileTDigest(0.5)(request_time)*1000 AS p50, quantileTDigest(0.95)(request_time)*1000 AS p95, quantileTDigest(0.99)(request_time)*1000 AS p99 FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) GROUP BY time ORDER BY time"
+          "rawSql": "SELECT $__timeInterval(timestamp) AS time, quantileTDigest(0.5)(request_time)*1000 AS p50, quantileTDigest(0.95)(request_time)*1000 AS p95, quantileTDigest(0.99)(request_time)*1000 AS p99 FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) GROUP BY time ORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -413,7 +404,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT client_ip, count() AS requests, countIf(status>=400) AS errors, sum(body_bytes_sent) AS response_bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) GROUP BY client_ip ORDER BY requests DESC LIMIT 20"
+          "rawSql": "SELECT client_ip, count() AS requests, countIf(status>=400) AS errors, sum(body_bytes_sent) AS response_bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) GROUP BY client_ip ORDER BY requests DESC LIMIT 20"
         }
       ],
       "fieldConfig": {
@@ -449,7 +440,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT upstream_addr, upstream_status, status, count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) AND status >= 500 GROUP BY upstream_addr, upstream_status, status ORDER BY requests DESC LIMIT 50"
+          "rawSql": "SELECT upstream_addr, upstream_status, status, count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND status >= 500 GROUP BY upstream_addr, upstream_status, status ORDER BY requests DESC LIMIT 50"
         }
       ],
       "fieldConfig": {
@@ -485,7 +476,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT host, uri, status, count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) AND status >= 400 GROUP BY host, uri, status ORDER BY requests DESC LIMIT 50"
+          "rawSql": "SELECT host, uri, status, count() AS requests FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND status >= 400 GROUP BY host, uri, status ORDER BY requests DESC LIMIT 50"
         }
       ],
       "fieldConfig": {
@@ -500,7 +491,7 @@
       "id": 11,
       "title": "Request trace",
       "type": "table",
-      "description": "Request-ID correlation, not distributed spans. Expand time range if needed.",
+      "description": "Request-ID correlation, not distributed spans. Filter the table columns locally or query an exact request ID in Explore; expand time range if needed.",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "${DS_CLICKHOUSE}"
@@ -521,11 +512,15 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT timestamp, node, client_ip, host, method, uri, status, round(request_time*1000,3) AS latency_ms, upstream_addr, upstream_status, upstream_connect_time, upstream_header_time, upstream_response_time, request_id, s3_request_id, request_length, body_bytes_sent, user_agent FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND (${host:sqlstring} = '' OR host = ${host:sqlstring}) AND (${client_ip:sqlstring} = '' OR client_ip = ${client_ip:sqlstring}) AND (${status:sqlstring} = '' OR toString(status) = ${status:sqlstring}) AND (${request_id:sqlstring} = '' OR request_id = ${request_id:sqlstring}) AND (${s3_request_id:sqlstring} = '' OR s3_request_id = ${s3_request_id:sqlstring}) ORDER BY timestamp DESC LIMIT 1000"
+          "rawSql": "SELECT timestamp, node, client_ip, host, method, uri, status, round(request_time*1000,3) AS latency_ms, upstream_addr, upstream_status, upstream_connect_time, upstream_header_time, upstream_response_time, request_id, s3_request_id, request_length, body_bytes_sent, user_agent FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) ORDER BY timestamp DESC LIMIT 1000"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
         "overrides": []
       },
       "options": {

@@ -417,7 +417,7 @@ WHERE timestamp >= now() - INTERVAL 1 HOUR
 ORDER BY timestamp DESC LIMIT 100;
 ~~~
 
-Import grafana/nginx-s3-dashboard.json from this branch. Choose the ClickHouse data source and set the time range to the last hour. Confirm the 11 panels render. Search the exact Nginx request ID in the Request ID field; the trace row must match the raw Nginx record. Repeat for S3 request ID if present. Use Query Inspector if a macro or variable fails with the installed plugin. Record plugin version.
+Import grafana/nginx-s3-dashboard.json from this branch. Choose the ClickHouse data source and set the time range to the last hour. Confirm the 11 panels render. Select S3 Gateway (node) and Domain (host) from the two dynamic dropdowns. Confirm both support multi-select and All, and verify that every panel follows the selections. Options are refreshed for the selected dashboard time range. Use the Request trace table's column filters for displayed rows or query exact request IDs in Explore (the trace table is limited to 1000 rows). Compare the matching row with the raw Nginx record. Repeat for S3 request ID if present. Use Query Inspector if a macro or variable fails with the installed plugin. Record plugin version.
 
 To test the read-only account without attempting destructive operations, run in Explore:
 

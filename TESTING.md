@@ -35,8 +35,8 @@ Status: **Not executed**. Fill this in locally as tests are performed. Use sanit
 | GF-01 | Datasource | Save & test, SELECT 1 with timeout succeeds | Not run |
 | GF-02 | Reader negative INSERT | Denied; no rows changed | Not run |
 | GF-03 | Dashboard | All 11 panels execute without errors | Not run |
-| GF-04 | Request ID search | Exact matching trace row | Not run |
-| GF-05 | S3 request ID search | Exact match when backend provides ID | Not run |
+| GF-04 | Gateway and domain filters | Both dropdowns populate from logs; individual, multi-select and All choices filter every panel correctly | Not run |
+| GF-05 | Request ID correlation | Exact ID match in Request trace (column filter) or Explore; verify S3 ID when provided | Not run |
 | REC-01 | ClickHouse outage | Recorded IDs arrive after recovery | Not run |
 | REC-02 | Vector restart | Logs generated while stopped arrive on restart | Not run |
 | REC-03 | Rotation | IDs before/after rotation arrive | Not run |
