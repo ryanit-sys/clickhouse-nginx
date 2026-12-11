@@ -22,7 +22,7 @@ flowchart LR
 | `nginx/00-s3-json-log.conf` | JSON format with millisecond timestamps |
 | `nginx/s3-vhost.example.conf` | Directives to add to an existing S3 virtual host |
 | `vector/vector.yaml` | File collection, VRL parsing, ClickHouse sink and disk buffer |
-| `grafana/nginx-s3-dashboard.json` | Importable Grafana dashboard, 11 panels, 5 filters |
+| `grafana/nginx-s3-dashboard.json` | Importable Grafana dashboard, 17 panels, 2 filters (S3 Gateway and Domain) |
 
 ## 1. Prerequisites
 
@@ -42,7 +42,7 @@ sudo bash scripts/install-clickhouse.sh 10.10.10.10 10.10.10.11 10.10.10.20
 
 Set a strong local `default` user password if prompted during package installation. Enter it again when the client initializes SQL. The script installs from the LTS repository, restricts the local admin to loopback, and creates an INSERT-only writer and SELECT-only Grafana reader restricted by source IP. It generates separate random 48-character hex passwords.
 
-Read credentials privately on ClickHouse: `sudo cat /root/clickhouse-nginx.credentials`. Transfer only the relevant password using a secure channel; do not paste credentials into GitHub or logs. On reruns the same credentials are reused. The schema is created if absent, not migrated; existing installations may have conflicting configuration or privileges.
+Read credentials privately on ClickHouse: `sudo cat /root/clickhouse-nginx.credentials`. Transfer only the relevant password using a secure channel; do not paste credentials into GitHub or logs. On reruns the same credentials are reused. The schema creates the table if absent and adds five columns idempotently. For existing deployments back up and run clickhouse-client --password --multiquery --queries-file clickhouse/migrate-s3-fields.sql before updating the agent; do not rerun the full installer against unrelated existing deployments. Retention remains 90 days; no table rename/drop.
 
 ## 3. Nginx server
 
@@ -53,6 +53,8 @@ sudo bash scripts/configure-vector.sh http://10.10.10.10:8123
 ```
 
 Enter `VECTOR_PASSWORD` from the ClickHouse credentials file. The script installs the JSON format and Vector, sets log read permissions, validates configuration and enables the service. It intentionally does not rewrite the existing S3 virtual host.
+
+Default country is XX. For GeoIP2, follow [docs/GEOIP2.md](docs/GEOIP2.md), then use configure-vector.sh with --geoip2 as second argument. For OpenResty set NGINX_CONF_DIR and NGINX_SERVICE via sudo env after verifying actual paths/unit. The installer validates both active files and restores them on failure. Review virtual-host bucket map and trusted Real IP proxies.
 
 Add the following directive inside your existing S3 `server` block (or the relevant `location` if it overrides logging):
 
@@ -94,17 +96,24 @@ FROM system.parts WHERE active AND database = 'nginx_logs';
 
 Install the official `grafana-clickhouse-datasource` plugin (e.g. `grafana cli plugins install grafana-clickhouse-datasource`, then restart Grafana; use the appropriate installation method for your deployment). Add a ClickHouse data source: host `10.10.10.10`, port `9000`, Native protocol, username `grafana_reader`, its generated password, database `nginx_logs`. Save & test.
 
-Import `grafana/nginx-s3-dashboard.json` via Dashboards > New > Import and choose the ClickHouse data source. The dashboard includes requests, errors, latency percentiles, response bytes, top IPs/paths, upstream errors and a request trace table. Filter by host, client IP, HTTP status, Nginx request ID or S3 request ID; leave fields empty for all. The time range still applies to exact ID searches.
+Import `grafana/nginx-s3-dashboard.json` via Dashboards > New > Import and choose the ClickHouse data source. The dashboard includes requests, errors, latency percentiles, response bytes, top IPs/paths, upstream errors and a request trace table. Use S3 Gateway (node) and Domain (host) dynamic dropdowns with multi-select and All. Additional panels include HIT/(HIT+MISS), cache status/body bytes, top buckets, countries, key IDs and paths. Use trace/Explore for exact request IDs. Other cache states are excluded from HIT ratio; UNKNOWN includes old/uncached rows.
 
 ## 6. Troubleshooting and operational limits
 
 - If no data arrives, check `nginx -T`, file ownership, `journalctl -u vector`, connectivity to TCP 8123 and ClickHouse user source-IP restrictions. Vector healthcheck errors may indicate connectivity or authentication problems.
 - Test an outage in a lab: stop ClickHouse, generate requests, verify Vector buffering, restart ClickHouse and check request IDs arrive. Check duplicate IDs, log rotation and agent restarts. Delivery is not exactly-once.
 - A 10 GiB disk buffer with backpressure reduces loss but is finite. Monitor disk usage, rejected inserts, invalid events and ingestion delay. Invalid event files under `/var/lib/vector/invalid-nginx-*.json` require monitoring and retention. No automatic cleanup is included.
-- Access logs exclude authorization headers and query strings, but object paths, IPs and user agents may contain sensitive data. Review retention, access control and separate existing error/access logs. HTTP/native connections are unencrypted; configure verified TLS (8443/9440) before use on untrusted networks.
+- Logs exclude full Authorization, query strings and signatures. Access-key IDs, forwarded-for, object paths, IPs and user agents are sensitive; restrict access. Key ID is not authenticated identity. Review retention, access control and separate existing error/access logs. HTTP/native connections are unencrypted; configure verified TLS (8443/9440) before use on untrusted networks.
 - Default retention is 90 days (TTL deletion is asynchronous); measure actual bytes per day and leave headroom for merges. Single-node ClickHouse is a single point of failure; arrange backups and restore tests.
 - Request tracing means ID correlation across logs, not OpenTelemetry distributed spans. Dashboard SQL assumes the bundled schema; use Grafana's trusted users and restrict data source access.
 - This baseline is not end-to-end validated against your hosts. Package versions are not pinned; validate in a lab before production.
+
+## Branches, GeoIP2 and validation
+
+- main: script-based install. Run `bash tests/validate.sh` first. See [validation status and lab gates](docs/VALIDATION.md).
+- [manual-install](https://github.com/ryanit-sys/clickhouse-nginx/tree/manual-install): separate manual installation, no merge required.
+- `scripts/build-openresty-geoip2.sh`: optional source build, no binary install or restart; `scripts/prepare-geoip2.sh`: update MMDB after supplying local MaxMind credentials. See [GeoIP2 manual](docs/GEOIP2.md).
+- [Claude source](docs/ClickHouse_Log_Nginx_S3_Gateway.md) retained for provenance only. Its alternative table/retention is not the integrated schema.
 
 ## References
 

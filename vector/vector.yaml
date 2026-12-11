@@ -23,6 +23,13 @@ transforms:
       .request_length = to_int!(.request_length)
       .body_bytes_sent = to_int!(.body_bytes_sent)
       .request_time = to_float!(.request_time)
+      # Defaults for replay of old-format logs.
+      .country_code = string(.country_code) ?? "XX"
+      .bucket = string(.bucket) ?? ""
+      .upstream_cache_status = string(.upstream_cache_status) ?? ""
+      .access_key = string(.access_key) ?? ""
+      .proxy_add_x_forwarded_for = string(.proxy_add_x_forwarded_for) ?? ""
+      .ingest_time = now()
 
 sinks:
   clickhouse:
