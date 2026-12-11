@@ -1,5 +1,8 @@
 # Manual installation and validation
 
+> [!NOTE]
+> The [imported OpenResty / GeoIP2 S3 Gateway reference](docs/ClickHouse_Log_Nginx_S3_Gateway.md) is available for separate lab testing. It uses a different table, log schema and retention policy. This manual remains the baseline; see the [README compatibility notes](README.md#imported-openresty--geoip2-s3-gateway-guide) before combining the two configurations.
+
 This branch is for step-by-step lab testing before running either repository installer. Run each block separately, inspect the result, and stop on failure. Do not run scripts/install-clickhouse.sh or scripts/configure-vector.sh during this procedure. The only vendor helper used below registers the Vector APT repository; review it before executing.
 
 ## 0. Lab topology and prerequisites
