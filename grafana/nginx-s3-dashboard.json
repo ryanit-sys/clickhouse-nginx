@@ -26,7 +26,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -512,7 +512,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT timestamp, node, client_ip, host, method, uri, status, round(request_time*1000,3) AS latency_ms, upstream_addr, upstream_status, upstream_connect_time, upstream_header_time, upstream_response_time, request_id, s3_request_id, request_length, body_bytes_sent, user_agent FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) ORDER BY timestamp DESC LIMIT 1000"
+          "rawSql": "SELECT timestamp, node, client_ip, host, method, uri, status, round(request_time*1000,3) AS latency_ms, upstream_addr, upstream_status, upstream_connect_time, upstream_header_time, upstream_response_time, request_id, s3_request_id, request_length, body_bytes_sent, user_agent, country_code, bucket, upstream_cache_status, access_key, proxy_add_x_forwarded_for FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) ORDER BY timestamp DESC LIMIT 1000"
         }
       ],
       "fieldConfig": {
@@ -521,6 +521,233 @@
             "filterable": true
           }
         },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 12,
+      "title": "Cache HIT ratio (HIT + MISS)",
+      "type": "stat",
+      "description": "Excludes all other cache statuses; zero when no HIT/MISS.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(countIf(upstream_cache_status IN ('HIT','MISS'))=0,0,100.0*countIf(upstream_cache_status='HIT')/countIf(upstream_cache_status IN ('HIT','MISS'))) AS hit_percent FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 13,
+      "title": "Cache status and body bytes",
+      "type": "table",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 40,
+        "w": 18,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT if(upstream_cache_status IN ('','-'),'UNKNOWN',upstream_cache_status) AS cache_status, count() AS requests, sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) GROUP BY cache_status ORDER BY requests DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 14,
+      "title": "Top 10 buckets",
+      "type": "table",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT bucket, count() AS requests, sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND bucket NOT IN ('','-') GROUP BY bucket ORDER BY requests DESC LIMIT 10"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 15,
+      "title": "Top 10 countries",
+      "type": "table",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT country_code, count() AS requests, sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND country_code NOT IN ('','XX','-') GROUP BY country_code ORDER BY requests DESC LIMIT 10"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 16,
+      "title": "Top 10 access-key IDs",
+      "type": "table",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT access_key, count() AS requests, sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND access_key NOT IN ('','-') GROUP BY access_key ORDER BY requests DESC LIMIT 10"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 17,
+      "title": "Top 10 object paths",
+      "type": "table",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 53,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT uri, count() AS requests, sum(body_bytes_sent) AS bytes FROM nginx_logs.access_logs WHERE $__timeFilter_ms(timestamp) AND $__conditionalAll(node IN (${s3_gateway:singlequote}), $s3_gateway) AND $__conditionalAll(host IN (${domain:singlequote}), $domain) AND uri != '' GROUP BY uri ORDER BY requests DESC LIMIT 10"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
         "overrides": []
       },
       "options": {

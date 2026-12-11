@@ -1,7 +1,7 @@
 # Manual installation and validation
 
 > [!NOTE]
-> The [imported OpenResty / GeoIP2 S3 Gateway reference](docs/ClickHouse_Log_Nginx_S3_Gateway.md) is available for separate lab testing. It uses a different table, log schema and retention policy. This manual remains the baseline; see the [README compatibility notes](README.md#imported-openresty--geoip2-s3-gateway-guide) before combining the two configurations.
+> Follow the integrated configuration below. [Original Claude reference](docs/ClickHouse_Log_Nginx_S3_Gateway.md) is retained for provenance. See [OpenResty / GeoIP2](docs/GEOIP2.md) and [validation gates](docs/VALIDATION.md).
 
 This branch is for step-by-step lab testing before running either repository installer. Run each block separately, inspect the result, and stop on failure. Do not run scripts/install-clickhouse.sh or scripts/configure-vector.sh during this procedure. The only vendor helper used below registers the Vector APT repository; review it before executing.
 
@@ -137,7 +137,7 @@ SHOW CREATE TABLE nginx_logs.access_logs;
 DESCRIBE TABLE nginx_logs.access_logs;
 ~~~
 
-Expected: MergeTree, daily partitions, 90-day TTL, 19 columns (18 log fields plus ingest_time). The shared schema uses UTC millisecond timestamps.
+Expected: MergeTree, daily partitions, 90-day TTL, 25 columns (24 log fields plus ingest_time). The shared schema uses UTC millisecond timestamps.
 
 ### 1.4 Create service accounts manually
 
@@ -213,11 +213,12 @@ cd /opt/clickhouse-nginx
 nginx -v
 nginx -t
 cat nginx/00-s3-json-log.conf
+install -m 0644 nginx/00-s3-country-fallback.conf /etc/nginx/conf.d/00-s3-country.conf
 install -m 0644 nginx/00-s3-json-log.conf /etc/nginx/conf.d/00-s3-json-log.conf
 nginx -t
 ~~~
 
-Confirm /etc/nginx/conf.d/*.conf is included in the http context. The format includes the Nginx request ID, upstream S3 request ID, HTTP status, encoded path without query string, source IP, timings and sizes. Never log Authorization or presigned URL query parameters.
+Confirm /etc/nginx/conf.d/*.conf is included in the http context. OpenResty may use a different path and service. Use [GeoIP2 steps](docs/GEOIP2.md) to replace the fallback; never install both providers. For existing tables, back up and apply clickhouse/migrate-s3-fields.sql first. Review virtual-host bucket extraction and trusted proxies. The format includes the Nginx request ID, upstream S3 request ID, HTTP status, encoded path without query string, source IP, timings and sizes. Never log Authorization or presigned URL query parameters.
 
 ### 2.2 Enable logging for the existing S3 endpoint
 
@@ -420,7 +421,7 @@ WHERE timestamp >= now() - INTERVAL 1 HOUR
 ORDER BY timestamp DESC LIMIT 100;
 ~~~
 
-Import grafana/nginx-s3-dashboard.json from this branch. Choose the ClickHouse data source and set the time range to the last hour. Confirm the 11 panels render. Select S3 Gateway (node) and Domain (host) from the two dynamic dropdowns. Confirm both support multi-select and All, and verify that every panel follows the selections. Options are refreshed for the selected dashboard time range. Use the Request trace table's column filters for displayed rows or query exact request IDs in Explore (the trace table is limited to 1000 rows). Compare the matching row with the raw Nginx record. Repeat for S3 request ID if present. Use Query Inspector if a macro or variable fails with the installed plugin. Record plugin version.
+Import grafana/nginx-s3-dashboard.json from this branch. Choose the ClickHouse data source and set the time range to the last hour. Confirm the 17 panels render, including cache status/ratio and top bucket/country/key ID/object path. Select S3 Gateway (node) and Domain (host) from the two dynamic dropdowns. Confirm both support multi-select and All, and verify that every panel follows the selections. Options are refreshed for the selected dashboard time range. Use the Request trace table's column filters for displayed rows or query exact request IDs in Explore (the trace table is limited to 1000 rows). Compare the matching row with the raw Nginx record. Repeat for S3 request ID if present. Use Query Inspector if a macro or variable fails with the installed plugin. Record plugin version.
 
 To test the read-only account without attempting destructive operations, run in Explore:
 
@@ -502,7 +503,7 @@ Record results in TESTING.md. All applicable checks should pass before adopting 
 
 ## 9. Rollback
 
-Stop Vector and disable its service if needed; preserve /var/lib/vector and invalid logs for investigation. Remove only the lab-specific systemd drop-in after saving a backup, reload systemd, and restore the previous service config if any. Restore the prior S3 vhost from its backup (remove the new access_log first), then remove the added log-format file, run nginx -t and reload. Avoid removing the Nginx format while the vhost still references it.
+Stop Vector and disable its service if needed; preserve /var/lib/vector and invalid logs for investigation. Remove only the lab-specific systemd drop-in after saving a backup, reload systemd, and restore the previous service config if any. Restore the prior S3 vhost from its backup (remove the new access_log first), then remove the added log-format file and country provider, run nginx -t and reload. Avoid removing the Nginx format while the vhost still references it.
 
 For ClickHouse, back up config and data first; remove only the added lab XML files if reverting listeners/admin access, then restart and verify local access. Revert only the firewall rules added for the lab. Do not purge packages, drop tables, or delete data directories as a routine rollback. Do not remove credentials needed for recovery.
 

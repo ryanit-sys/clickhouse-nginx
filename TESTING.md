@@ -21,7 +21,7 @@ Status: **Not executed**. Fill this in locally as tests are performed. Use sanit
 | --- | --- | --- | --- |
 | CH-01 | Install & local SQL | Service active, SELECT 1 succeeds | Not run |
 | CH-02 | Private listeners | Only intended IPs/ports, unauthorized sources denied | Not run |
-| CH-03 | Schema | 19 columns, MergeTree, daily partitions, 90-day TTL | Not run |
+| CH-03 | Schema | 25 columns, MergeTree, daily partitions, 90-day TTL | Not run |
 | CH-04 | Remote HTTP insert | Synthetic request ID visible in DB | Not run |
 | CH-05 | Writer negative SELECT | Access denied | Not run |
 | NG-01 | Nginx validation | nginx -t succeeds; existing S3 endpoint works | Not run |
@@ -34,7 +34,7 @@ Status: **Not executed**. Fill this in locally as tests are performed. Use sanit
 | E2E-02 | Timestamp & ingest delay | Correct UTC time and reasonable lag | Not run |
 | GF-01 | Datasource | Save & test, SELECT 1 with timeout succeeds | Not run |
 | GF-02 | Reader negative INSERT | Denied; no rows changed | Not run |
-| GF-03 | Dashboard | All 11 panels execute without errors | Not run |
+| GF-03 | Dashboard | All 17 panels execute without errors | Not run |
 | GF-04 | Gateway and domain filters | Both dropdowns populate from logs; individual, multi-select and All choices filter every panel correctly | Not run |
 | GF-05 | Request ID correlation | Exact ID match in Request trace (column filter) or Explore; verify S3 ID when provided | Not run |
 | REC-01 | ClickHouse outage | Recorded IDs arrive after recovery | Not run |
@@ -42,6 +42,10 @@ Status: **Not executed**. Fill this in locally as tests are performed. Use sanit
 | REC-03 | Rotation | IDs before/after rotation arrive | Not run |
 | REC-04 | Invalid JSON | Routed to invalid-event file; valid logs continue | Not run |
 | REC-05 | Duplicate check | Record duplicate/missing IDs and investigate | Not run |
+| S3-01 | Additive migration | Existing rows intact; rerun SQL; 5 new columns | Not run |
+| S3-02 | GeoIP2 | Fallback XX and correct country when enabled | Not run |
+| S3-03 | Cache and bucket | HIT/MISS and correct path/virtual-host bucket | Not run |
+| S3-04 | Access-key ID | Header/presigned ID only; no query/signature | Not run |
 | OPS-01 | Disk & retention | Capacity checked; TTL verified | Not run |
 | OPS-02 | Rollback plan | Backup and restoration steps reviewed | Not run |
 
