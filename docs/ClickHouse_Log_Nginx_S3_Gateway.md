@@ -1,8 +1,31 @@
 # Triển khai ClickHouse lưu log Nginx S3 Gateway
 
 > [!IMPORTANT]
-> Cấu hình trong tài liệu được **dựng lại theo yêu cầu đã trao đổi**, không phải bản copy từ server. Đối chiếu tên cột, IP, đường dẫn với hệ thống thật trước khi áp dụng.
+> Đây là ví dụ độc lập với cấu hình triển khai của hai nhánh. Xem [README](../README.md) trước khi áp dụng. Các địa chỉ TEST-NET, tên tài khoản và đường dẫn đều là ví dụ. Thay địa chỉ mẫu trong môi trường riêng. Chỉ dùng HTTP trong mạng thử nghiệm cô lập.
+> Mẫu log giữ tên cột nhưng để trống các trường nhận dạng. Không thể dùng mẫu này để thống kê theo IP, đối tượng, bucket hoặc Access Key ID.
 > Giả định: **Ubuntu 22.04/24.04**, ClickHouse single node, retention 30 ngày. Grafana đã có sẵn nên không đề cập cài đặt.
+
+## Mục lục
+
+- [1. Tổng quan](#1-tổng-quan)
+- [2. So sánh ngắn](#2-so-sánh-ngắn)
+- [3. Chuẩn bị](#3-chuẩn-bị)
+- [4. Cài ClickHouse (log server)](#4-cài-clickhouse-log-server)
+    - [4.1 Cài đặt](#41-cài-đặt)
+    - [4.2 Cho phép kết nối từ xa](#42-cho-phép-kết-nối-từ-xa)
+    - [4.3 Database, bảng, user](#43-database-bảng-user)
+- [5. OpenResty + GeoIP2 (Gateway)](#5-openresty--geoip2-gateway)
+    - [5.1 Kiểm tra hiện trạng, backup](#51-kiểm-tra-hiện-trạng-backup)
+    - [5.2 Configure với module GeoIP2](#52-configure-với-module-geoip2)
+    - [5.3 GeoLite2 database](#53-geolite2-database)
+    - [5.4 Cấu hình log](#54-cấu-hình-log)
+- [6. Vector (Gateway)](#6-vector-gateway)
+    - [6.1 Vector là gì](#61-vector-là-gì)
+    - [6.2 Cài đặt](#62-cài-đặt)
+- [7. Kiểm tra](#7-kiểm-tra)
+- [8. Vận hành](#8-vận-hành)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [Tham khảo](#tham-khảo)
 
 ## 1. Tổng quan
 
@@ -32,7 +55,7 @@ Client ─► OpenResty (S3 Gateway + GeoIP2) ─► S3 backend
 | RAM | Trung bình | Cao | Thấp – trung bình | Thấp |
 | Vận hành | Phải tự thiết kế schema | Quản lý shard, heap JVM | Đơn giản, chú ý label | Đơn giản nhất |
 
-**Lý do chọn ClickHouse:** log S3 Gateway có cấu trúc cố định, nhu cầu chính là thống kê (bytes, HIT/MISS, Top 10 IP/URL, quốc gia).
+**Lý do chọn ClickHouse:** log S3 Gateway có cấu trúc cố định, nhu cầu chính là thống kê (bytes, HIT/MISS, mã HTTP, quốc gia).
 
 ## 3. Chuẩn bị
 
@@ -44,6 +67,8 @@ Client ─► OpenResty (S3 Gateway + GeoIP2) ─► S3 backend
 ## 4. Cài ClickHouse (log server)
 
 ### 4.1 Cài đặt
+
+Xem hướng dẫn chi tiết trong [Cài đặt ClickHouse trên Debian và Ubuntu](ClickHouse_Debian_Ubuntu.md).
 
 ```bash
 sudo apt-get update
@@ -63,7 +88,7 @@ sudo systemctl enable --now clickhouse-server
 
 ```xml
 <clickhouse>
-    <listen_host>10.0.0.10</listen_host>   <!-- IP nội bộ của log server -->
+    <listen_host>192.0.2.10</listen_host>   <!-- IP nội bộ của log server -->
     <listen_host>127.0.0.1</listen_host>
 </clickhouse>
 ```
@@ -110,11 +135,10 @@ ORDER BY (host, bucket, time)
 TTL time + INTERVAL 30 DAY
 SETTINGS ttl_only_drop_parts = 1;
 
-CREATE USER IF NOT EXISTS vector_writer IDENTIFIED BY 'ĐỔI_MẬT_KHẨU_1';
-GRANT INSERT, SELECT ON logs.nginx_s3 TO vector_writer;
+-- Quản trị viên tạo trước hai tài khoản mẫu qua hệ thống quản lý bí mật.
+GRANT INSERT, SELECT ON logs.nginx_s3 TO demo_writer;
 
-CREATE USER IF NOT EXISTS grafana_reader IDENTIFIED BY 'ĐỔI_MẬT_KHẨU_2';
-GRANT SELECT ON logs.* TO grafana_reader;
+GRANT SELECT ON logs.* TO demo_reader;
 ```
 
 > [!WARNING]
@@ -194,7 +218,7 @@ DatabaseDirectory /usr/share/GeoIP
 ```bash
 sudo chmod 600 /etc/GeoIP.conf
 sudo geoipupdate -v
-mmdblookup --file /usr/share/GeoIP/GeoLite2-Country.mmdb --ip 8.8.8.8 country iso_code
+mmdblookup --file /usr/share/GeoIP/GeoLite2-Country.mmdb --ip "${TEST_PUBLIC_IP:?}" country iso_code
 echo '17 3 * * 3,6 root /usr/bin/geoipupdate' | sudo tee /etc/cron.d/geoipupdate
 ```
 
@@ -203,7 +227,7 @@ echo '17 3 * * 3,6 root /usr/bin/geoipupdate' | sudo tee /etc/cron.d/geoipupdate
 
 ### 5.4 Cấu hình log
 
-`/usr/local/openresty/nginx/conf/nginx.conf`
+`/etc/nginx/nginx.conf` (với OpenResty, thường là `/usr/local/openresty/nginx/conf/nginx.conf`). Kiểm tra đường dẫn cấu hình đang dùng trước khi sửa.
 
 ```nginx
 http {
@@ -212,36 +236,15 @@ http {
         $geoip2_country_code default=XX source=$remote_addr country iso_code;
     }
 
-    # --- Biến tự định nghĩa (path-style: /<bucket>/<object>) ---
-    map $uri $s3_bucket_path {
-        default                      "";
-        "~^/(?<s3_bkt>[^/]+)"        $s3_bkt;
-    }
-
-    # Access key từ header (SigV4 / SigV2)
-    map $http_authorization $s3_key_header {
-        default                             "";
-        "~Credential=(?<s3_k4>[^/,]+)/"     $s3_k4;
-        "~^AWS (?<s3_k2>[^:]+):"            $s3_k2;
-    }
-    # Access key từ presigned URL
-    map $args $s3_key_query {
-        default                                              "";
-        "~*(^|&)X-Amz-Credential=(?<s3_kq>[^&%/]+)"          $s3_kq;
-    }
-    map $s3_key_header $s3_access_key {
-        ""       $s3_key_query;
-        default  $s3_key_header;
-    }
-
+    # Không đọc thông tin xác thực từ header hay URL.
     log_format s3json escape=json
-      '{"time":"$time_iso8601","remote_addr":"$remote_addr","proxy_add_x_forwarded_for":"$proxy_add_x_forwarded_for","host":"$host","country_code":"$geoip2_country_code",'
-      '"method":"$request_method","uri":"$uri","bucket":"$s3_bucket_path","upstream_cache_status":"$upstream_cache_status",'
-      '"access_key":"$s3_access_key","status":$status,"bytes_sent":$body_bytes_sent,'
+      '{"time":"$time_iso8601","remote_addr":"","proxy_add_x_forwarded_for":"","host":"","country_code":"$geoip2_country_code",'
+      '"method":"$request_method","uri":"","bucket":"","upstream_cache_status":"$upstream_cache_status",'
+      '"access_key":"","status":$status,"bytes_sent":$body_bytes_sent,'
       '"request_length":$request_length,"request_time":$request_time,'
-      '"upstream_addr":"$upstream_addr","upstream_status":"$upstream_status",'
+      '"upstream_addr":"","upstream_status":"$upstream_status",'
       '"upstream_response_time":"$upstream_response_time",'
-      '"user_agent":"$http_user_agent","request_id":"$request_id"}';
+      '"user_agent":"","request_id":""}';
 
     access_log /var/log/nginx/s3_access.json s3json;
 
@@ -255,18 +258,18 @@ sudo nginx -t && sudo systemctl restart nginx     # đổi tên service nếu un
 ```
 
 > [!IMPORTANT]
-> - `$s3_bucket_path` và `$s3_access_key` **không phải biến có sẵn**. Nếu config hiện tại đã định nghĩa thì **giữ của bạn, bỏ các `map` ở trên**.
-> - Bucket kiểu virtual-host (`<bucket>.domain`) thì lấy từ `$host` thay vì `$uri`.
+
+
 > - `$geoip2_country_code` phải viết **liền một dòng**, không để bị ngắt khi copy/paste.
-> - `$uri` là URI **sau rewrite**: nếu location có `rewrite`, kiểm tra giá trị log và bucket.
+
 
 > [!CAUTION]
-> - **Presigned URL chứa `X-Amz-Signature` trong query string.** Log dùng `$uri` (không có query string), không đổi sang `$request_uri`.
-> - `access_key` không phải secret key nhưng vẫn là **thông tin nhạy cảm**: giới hạn quyền đọc log.
-> - `proxy_add_x_forwarded_for` chứa header do client gửi, **có thể giả mạo**.
+> - Không ghi URL, chuỗi truy vấn, header xác thực hoặc chữ ký vào log.
+
+
 > - **Đứng sau LB/CDN/HAProxy** thì phải cấu hình `real_ip`, nếu không IP và quốc gia đều sai:
 >   ```nginx
->   set_real_ip_from 10.0.0.0/24;     # chỉ IP proxy tin cậy
+>   set_real_ip_from 198.51.100.7/32;     # chỉ IP proxy tin cậy
 >   real_ip_header X-Forwarded-For;
 >   real_ip_recursive on;
 >   ```
@@ -317,6 +320,7 @@ sudo usermod -aG adm vector
 `/etc/vector/vector.yaml` (thay toàn bộ file mẫu)
 
 ```yaml
+# Cấp VECTOR_CH_PASSWORD cho dịch vụ Vector qua môi trường bảo mật.
 data_dir: /var/lib/vector
 
 sources:
@@ -337,13 +341,13 @@ sinks:
   clickhouse:
     type: clickhouse
     inputs: [nginx_s3_parse]
-    endpoint: http://10.0.0.10:8123
+    endpoint: http://192.0.2.10:8123
     database: logs
     table: nginx_s3
     auth:
       strategy: basic
-      user: vector_writer
-      password: "ĐỔI_MẬT_KHẨU_1"
+      user: demo_writer
+      password: "${VECTOR_CH_PASSWORD:?required}"
     compression: gzip
     date_time_best_effort: true
     skip_unknown_fields: false
@@ -368,12 +372,12 @@ journalctl -u vector -f
 
 ## 7. Kiểm tra
 
-- [ ] Gửi request thử: `curl -I http://<gateway>/<object>` (2 lần để thấy MISS → HIT)
+- [ ] Gửi request thử: `curl -I http://gateway.example.test/sample` (2 lần để thấy MISS → HIT)
 - [ ] Log đã ghi: `tail -n1 /var/log/nginx/s3_access.json | python3 -m json.tool`
 - [ ] Dữ liệu đã vào ClickHouse:
 
 ```sql
-SELECT * FROM logs.nginx_s3 ORDER BY time DESC LIMIT 5;
+SELECT time, status, bytes_sent FROM logs.nginx_s3 ORDER BY time DESC LIMIT 5;
 
 -- Cache HIT / MISS / tổng
 SELECT
@@ -386,11 +390,11 @@ SELECT
 FROM logs.nginx_s3
 WHERE time >= now() - INTERVAL 1 DAY;
 
--- Top 10 client IP (đổi remote_addr thành uri, bucket, access_key để xem Top khác)
-SELECT remote_addr, count() AS requests, formatReadableSize(sum(bytes_sent)) AS bytes
+-- Thống kê theo mã HTTP
+SELECT status, count() AS requests, formatReadableSize(sum(bytes_sent)) AS bytes
 FROM logs.nginx_s3
 WHERE time >= now() - INTERVAL 1 DAY
-GROUP BY remote_addr ORDER BY requests DESC LIMIT 10;
+GROUP BY status ORDER BY requests DESC LIMIT 10;
 
 -- Theo quốc gia
 SELECT country_code, count() AS requests
@@ -418,7 +422,7 @@ GROUP BY database, table ORDER BY sum(bytes_on_disk) DESC;
 
 > [!WARNING]
 > - Các bảng `system.*_log` **tự phình to** theo thời gian, cần đặt TTL nếu đĩa nhỏ.
-> - IP client và User-Agent là dữ liệu cá nhân: đặt retention và phân quyền phù hợp.
+
 
 ## 9. Lỗi thường gặp
 
@@ -429,7 +433,7 @@ GROUP BY database, table ORDER BY sum(bytes_on_disk) DESC;
 | `Unknown field` | Field log không khớp cột |
 | `country_code` = `XX` | IP private, thiếu `real_ip`, hoặc database lỗi |
 | `unknown directive "geoip2"` | Binary chưa có module: kiểm tra `nginx -V`, symlink |
-| `unknown "s3_access_key" variable` | Thiếu `map` định nghĩa biến (mục 5.4) |
+| Trường nhận dạng trống | Mẫu chủ động ẩn các trường này (mục 5.4) |
 | `Too many parts` | Tăng batch ở Vector |
 
 ## Tham khảo
