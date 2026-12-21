@@ -1,5 +1,9 @@
 # ClickHouse Nginx Logging
 
+## S3 request test tool — Ubuntu 24.04
+
+See [the setup and UID audit guide](tools/s3-request-test/README.md) or download [v0.1.0](downloads/s3-request-test-0.1.0.tar.gz). Prompts for endpoint, credentials and request count; tests common S3 responses and checks exported request logs against expected UIDs. The audit requires the newer `s3.events` schema, not the legacy schema below. Controlled 400/500 fixtures and live deployment verification are separate acceptance steps.
+
 Centralized Nginx S3 access logging on Ubuntu 22.04 LTS using one ClickHouse server and one existing Nginx server. Vector runs on Nginx; an existing Grafana instance is used for visualization.
 
 ```mermaid
