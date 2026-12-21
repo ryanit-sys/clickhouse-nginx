@@ -66,7 +66,7 @@ def validate_url(value):
 
 
 class Runner:
-    def __init__(self, client, output, sleep=time.sleep, secrets=(), tls_mode='verified', user='interactive'):
+    def __init__(self, client, output, sleep=time.sleep, secrets=(), tls_mode='verified', user='interactive', cache_requests=0):
         self.client = client
         self.output = Path(output) if output else None
         self.sleep = sleep
@@ -80,6 +80,9 @@ class Runner:
         self.tls_mode = tls_mode
         self.user = user
         self.summary = {}
+        self.cache_requests = cache_requests
+        self.version_id = None
+        self.versioning_enabled = False
 
     def call(self, phase, name, operation, expected, **params):
         from botocore.exceptions import ClientError, BotoCoreError
@@ -93,6 +96,13 @@ class Runner:
             except ClientError as exc:
                 response = exc.response
             meta = response['ResponseMetadata']
+            headers = {k.lower(): str(v) for k, v in meta.get('HTTPHeaders', {}).items()}
+            cache_headers = {k: safe_detail(v, self.secrets) for k, v in headers.items()
+                             if k in ('x-cache-status', 'x-cache', 'x-proxy-cache', 'x-s3-cache', 'cf-cache-status')}
+            states = {v.strip().upper() for v in cache_headers.values()}
+            known = {'HIT', 'MISS', 'BYPASS', 'EXPIRED', 'STALE', 'UPDATING', 'REVALIDATED', 'DYNAMIC'}
+            row['cache_status'] = next(iter(states)) if len(states) == 1 and states <= known else 'UNKNOWN'
+            row['cache_headers'] = cache_headers
             row.update(status=meta['HTTPStatusCode'], rid=meta.get('RequestId', ''),
                        error_code=response.get('Error', {}).get('Code'),
                        edge_request_id=meta.get('HTTPHeaders', {}).get('x-request-id', ''))
@@ -100,12 +110,30 @@ class Runner:
                 row['error_detail'] = safe_detail(response['Error'].get('Message', ''), self.secrets)
                 row['error_category'] = safe_detail(response['Error'].get('Code', 'S3_ERROR'), self.secrets)
             body = response.get('Body')
-            if hasattr(body, 'close'):
-                body.close()
+            if phase == 'cache':
+                row['body_ok'] = False
+            if hasattr(body, 'read'):
+                try:
+                    total, body_matches = 0, True
+                    payload = b'S3 acceptance probe\n'
+                    while True:
+                        chunk = body.read(65536)
+                        if not chunk:
+                            break
+                        if phase == 'cache':
+                            body_matches = body_matches and chunk == payload[total:total + len(chunk)]
+                            total += len(chunk)
+                    if phase == 'cache':
+                        row['body_ok'] = body_matches and total == len(payload)
+                        row['body_bytes'] = total
+                finally:
+                    body.close()
         except (BotoCoreError, OSError) as exc:
             row['transport_error'] = type(exc).__name__
             row.update(diagnose(exc, self.secrets))
-        row['status_ok'] = row.get('status') in expected
+        row['status_ok'] = row.get('status') in expected and not row.get('transport_error') and row.get('body_ok', True)
+        if phase == 'cache' and row.get('status') == 200 and row.get('body_ok') is False and not row.get('transport_error'):
+            row.update(error_category='PAYLOAD_MISMATCH', error_detail='GET body does not match the uploaded test object.')
         self.rows.append(row)
         if self.log:
             self.log.write(json.dumps(row) + '\n')
@@ -113,8 +141,8 @@ class Runner:
         return row, response
 
     def execute(self, count):
-        if count < 1:
-            raise ValueError('Error request count must be at least 1.')
+        if count < 0 or self.cache_requests < 0 or count + self.cache_requests < 1:
+            raise ValueError('Counts must be nonnegative; request at least one error or cache GET.')
         summary_path = self.output.with_suffix('.summary.json') if self.output else None
         csv_path = self.output.with_suffix('.csv') if self.output else None
         if self.output:
@@ -136,16 +164,33 @@ class Runner:
                     self.created = row['status_ok']
                     ready = False
                     if self.created:
+                        if self.cache_requests:
+                            version_row, _ = self.call('setup', 'enable-test-versioning', 'put_bucket_versioning', [200],
+                                                       Bucket=self.bucket, VersioningConfiguration={'Status': 'Enabled'})
+                            self.versioning_enabled = version_row['status_ok']
                         self.object_attempted = True
-                        row, _ = self.call('setup', 'put-probe', 'put_object', [200],
+                        row, put_response = self.call('setup', 'put-probe', 'put_object', [200],
                                            Bucket=self.bucket, Key=self.key, Body=b'S3 acceptance probe\n')
+                        self.version_id = put_response.get('VersionId')
                         ready = row['status_ok']
                     else:
                         # A random missing key is read-only even when using an existing bucket.
                         buckets = response.get('Buckets', [])
                         if buckets:
                             self.bucket = sorted(b['Name'] for b in buckets)[0]
-                    for number in range(count):
+                    if self.cache_requests and not ready:
+                        print('Cache test skipped: could not create the private test object.')
+                    if ready:
+                        for number in range(self.cache_requests):
+                            cache_row, _ = self.call('cache', 'cold-get' if number == 0 else 'repeat-get',
+                                                      'get_object', [200], Bucket=self.bucket, Key=self.key)
+                            if cache_row.get('transport_error'):
+                                aborted = 'Transport failure; stopped without retrying.'
+                                break
+                            if (number + 1) % 100 == 0 or number + 1 == self.cache_requests:
+                                print(f'Cache GET requests: {number + 1}/{self.cache_requests}')
+                            self.sleep(0.1)
+                    for number in range(0 if aborted else count):
                         choice = number % 3 if ready else 0
                         params = dict(Bucket=self.bucket, Key=self.key)
                         if choice == 0:
@@ -169,12 +214,21 @@ class Runner:
             finally:
                 if self.created:
                     if self.object_attempted:
-                        self.call('cleanup', 'delete-probe', 'delete_object', [204],
-                                  Bucket=self.bucket, Key=self.key)
+                        if self.versioning_enabled and not self.version_id:
+                            print('Cleanup: no version ID returned; retained test object for inspection.')
+                        else:
+                            delete_params = dict(Bucket=self.bucket, Key=self.key)
+                            if self.version_id:
+                                delete_params['VersionId'] = self.version_id
+                            self.call('cleanup', 'delete-probe', 'delete_object', [204], **delete_params)
                     self.call('cleanup', 'delete-test-bucket', 'delete_bucket', [204], Bucket=self.bucket)
         workload = [r for r in self.rows if r['phase'] == 'workload']
         errors = sum(400 <= r.get('status', 0) <= 599 for r in workload)
         cleanup_ok = all(r['status_ok'] for r in self.rows if r['phase'] == 'cleanup')
+        cache_rows = [r for r in self.rows if r['phase'] == 'cache']
+        cache_counts = dict(collections.Counter(r.get('cache_status', 'UNKNOWN') for r in cache_rows))
+        cache_observation = ('HIT_AND_MISS_OBSERVED' if all(any(r['status_ok'] and r.get('cache_status') == status
+                             for r in cache_rows) for status in ('HIT', 'MISS')) else 'HIT_AND_MISS_NOT_CONFIRMED') if self.cache_requests else 'NOT_REQUESTED'
         summary = dict(run=self.run_id, user=self.user, requested_errors=count, attempted=len(workload),
                        actual_http_errors=errors, expected_cases_passed=sum(r['status_ok'] for r in workload),
                        workload_statuses=dict(collections.Counter(str(r.get('status', 'transport_error')) for r in workload)),
@@ -183,20 +237,28 @@ class Runner:
                        total_sdk_operations=len(self.rows), cleanup_ok=cleanup_ok,
                        bucket=self.bucket, created_bucket=self.created,
                        canonical_owner_id=locals().get('owner'),
-                       aborted=aborted, tls_mode=self.tls_mode)
+                       aborted=aborted, tls_mode=self.tls_mode,
+                       requested_cache_gets=self.cache_requests, cache_attempted=len(cache_rows),
+                       cache_statuses=cache_counts, cache_observation=cache_observation,
+                       versioning_enabled=self.versioning_enabled, object_version_id=self.version_id)
         diagnostics = list({(r.get('error_category'), r.get('error_detail'), r.get('error_hint')): dict(
             category=r.get('error_category'), detail=r.get('error_detail'), hint=r.get('error_hint'))
             for r in self.rows if not r['status_ok'] and r.get('error_category')}.values())
         summary['diagnostics'] = diagnostics
         self.summary = summary
         groups = collections.Counter((r['phase'], r['case'], str(r.get('status', 'NETWORK')),
+                                      r.get('cache_status', 'UNKNOWN') if r['phase'] == 'cache' else '-',
                                       'YES' if r['status_ok'] else 'NO') for r in self.rows)
-        table_rows = [(phase, case, status, count, ok) for (phase, case, status, ok), count in groups.items()]
+        table_rows = [(phase, case, status, cache, count, ok) for (phase, case, status, cache, ok), count in groups.items()]
         print('\nRun:', self.run_id)
         print('Canonical owner ID:', locals().get('owner') or 'Unavailable')
         print('Bucket:', self.bucket)
         print('TLS:', self.tls_mode)
-        print_table(('Phase', 'Case', 'HTTP', 'Count', 'Expected'), table_rows)
+        print_table(('Phase', 'Case', 'HTTP', 'Cache', 'Count', 'Expected'), table_rows)
+        if self.cache_requests:
+            print('Cache observation:', cache_observation)
+            print(f'Cache GETs: {len(cache_rows)}/{self.cache_requests}; observed states: {cache_counts}')
+            print('UNKNOWN = no unambiguous cache header. Signed requests can be BYPASS under public-only cache rules.')
         print(f'Requested errors: {count} | Workload attempts: {len(workload)} | Actual HTTP errors: {errors}')
         print(f'Total SDK operations (including setup/cleanup): {len(self.rows)}')
         print('Cleanup:', ('OK' if self.created else 'Not needed') if cleanup_ok else 'FAILED - inspect bucket ' + self.bucket)
@@ -212,12 +274,14 @@ class Runner:
                 json.dump(summary, out, indent=2)
             with csv_path.open('x', encoding='utf-8', newline='') as out:
                 writer = csv.writer(out)
-                writer.writerow(('Phase', 'Case', 'HTTP', 'Count', 'Expected'))
+                writer.writerow(('Phase', 'Case', 'HTTP', 'Cache', 'Count', 'Expected'))
                 writer.writerows(table_rows)
             print('Saved:', self.output, summary_path, csv_path)
         else:
             print('No files saved. Use --save to save results.')
-        return not aborted and len(workload) == count and errors == count and cleanup_ok and all(r['status_ok'] for r in workload)
+        return (not aborted and len(workload) == count and errors == count and cleanup_ok
+                and all(r['status_ok'] for r in workload) and len(cache_rows) == self.cache_requests
+                and all(r['status_ok'] for r in cache_rows))
 
 
 def print_table(headers, rows):
@@ -229,7 +293,7 @@ def print_table(headers, rows):
             print('-+-'.join('-' * width for width in widths))
 
 
-def interactive(output=None, insecure=None, ca_bundle=None):
+def interactive(output=None, insecure=None, ca_bundle=None, cache_requests=0):
     if insecure and ca_bundle:
         raise ValueError('--insecure and --ca-bundle cannot be combined.')
     if ca_bundle and not Path(ca_bundle).is_file():
@@ -245,14 +309,16 @@ def interactive(output=None, insecure=None, ca_bundle=None):
     access = getpass.getpass('Access key: ').strip()
     secret = getpass.getpass('Private key (S3 Secret key): ').strip()
     count = int(input('Number of error requests: ').strip())
-    if not access or not secret or count < 1:
-        raise ValueError('Keys must be nonempty; request count must be positive.')
-    ok, _ = run_user(endpoint, access, secret, count, output, insecure, ca_bundle)
+    if cache_requests is None:
+        cache_requests = int(input('Number of cache GET requests [10]: ').strip() or '10')
+    if not access or not secret or count < 0 or cache_requests < 0 or count + cache_requests < 1:
+        raise ValueError('Keys must be nonempty; counts must be nonnegative and their sum positive.')
+    ok, _ = run_user(endpoint, access, secret, count, output, insecure, ca_bundle, cache_requests=cache_requests)
     return ok
 
 
 def run_user(endpoint, access, secret, count, output=None, insecure=False, ca_bundle=None,
-             user='interactive', announce_tls=True):
+             user='interactive', announce_tls=True, cache_requests=0):
     import boto3
     from botocore.config import Config
     from urllib3.exceptions import InsecureRequestWarning
@@ -264,12 +330,12 @@ def run_user(endpoint, access, secret, count, output=None, insecure=False, ca_bu
                                         request_checksum_calculation='when_required',
                                         response_checksum_validation='when_required',
                                         s3={'addressing_style': 'path'}))
-    print('Automatic setup, up to 10 error requests/second, then cleanup.')
+    print('Automatic setup, up to 10 workload requests/second, then cleanup.')
     print('Setup and cleanup operations are counted separately.')
     mode = 'INSECURE (certificate verification disabled)' if insecure else ('verified with custom CA' if ca_bundle else 'verified')
     if insecure and announce_tls:
         print('TLS certificate verification disabled for this run.')
-    runner = Runner(client, output, secrets=(access, secret), tls_mode=mode, user=user)
+    runner = Runner(client, output, secrets=(access, secret), tls_mode=mode, user=user, cache_requests=cache_requests)
     try:
         with warnings.catch_warnings():
             if insecure:

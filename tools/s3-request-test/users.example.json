@@ -2,6 +2,7 @@
   "url": "https://s3.example.com",
   "insecure": false,
   "error_requests": 50,
+  "cache_requests": 10,
   "users": [
     {
       "name": "user-a",
