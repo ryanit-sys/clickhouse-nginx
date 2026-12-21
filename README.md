@@ -2,7 +2,7 @@
 
 ## S3 request test tool — Ubuntu 24.04
 
-See [the setup and UID audit guide](tools/s3-request-test/README.md) or download [v0.1.0](downloads/s3-request-test-0.1.0.tar.gz). Prompts for endpoint, credentials and request count; tests common S3 responses and checks exported request logs against expected UIDs. The audit requires the newer `s3.events` schema, not the legacy schema below. Controlled 400/500 fixtures and live deployment verification are separate acceptance steps.
+See [the quick-start guide](tools/s3-request-test/README.md) or download [v0.2.0](downloads/s3-request-test-0.2.0.tar.gz). Enter only URL, Access key, Private key (S3 Secret key), and error request count. The tool selects test cases and displays a result table; use `bash run.sh --save` for CSV, JSONL and JSON files. No ClickHouse connection or UID input is required. Real backend 500 errors cannot be forced by the normal S3 workload.
 
 Centralized Nginx S3 access logging on Ubuntu 22.04 LTS using one ClickHouse server and one existing Nginx server. Vector runs on Nginx; an existing Grafana instance is used for visualization.
 

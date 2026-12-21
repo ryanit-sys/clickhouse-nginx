@@ -1,91 +1,88 @@
-# Kiểm thử request S3 và thống kê UID
+# S3 Request Test v0.2.0 — Ubuntu 24.04
 
-## Tải và chạy nhanh trên Ubuntu 24.04
+Nhập **4 thông tin**: URL, Access key, Private key (S3 Secret key), số request lỗi. Tool tự chọn trường hợp kiểm thử, chạy tuần tự và hiển thị bảng. Không cần ClickHouse, site, cluster, gateway, UID hoặc tên bucket.
+
+## 1. Tải và cài
+
+Chạy trên Ubuntu 24.04 có kết nối đến endpoint S3. Cài công cụ bằng tài khoản thường; chỉ bước apt cần sudo.
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv curl
-curl -fL https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads/s3-request-test-0.1.0.tar.gz -o s3-request-test-0.1.0.tar.gz
-curl -fL https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads/s3-request-test-0.1.0.tar.gz.sha256 -o s3-request-test-0.1.0.tar.gz.sha256
-sha256sum -c s3-request-test-0.1.0.tar.gz.sha256
-tar -xzf s3-request-test-0.1.0.tar.gz
-cd s3-request-test-0.1.0
+BASE=https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads
+curl -fLO "$BASE/s3-request-test-0.2.0.tar.gz"
+curl -fLO "$BASE/s3-request-test-0.2.0.tar.gz.sha256"
+sha256sum -c s3-request-test-0.2.0.tar.gz.sha256
+tar -xzf s3-request-test-0.2.0.tar.gz
+cd s3-request-test-0.2.0
 bash install.sh
+```
+
+Installer tạo `.venv` ngay trong thư mục và chạy kiểm thử logic bằng SDK stub. Không sửa dịch vụ S3 hoặc cài package Python vào hệ thống.
+
+## 2. Chạy, xem bảng
+
+Mặc định chỉ hiển thị trên terminal, không lưu kết quả ra file.
+
+```bash
 bash run.sh
 ```
 
-Chạy bằng tài khoản thường. Installer chỉ tạo `.venv` trong thư mục công cụ; kết quả nằm trong `results/`. Số request nhập vào bao gồm mọi case đo, không phải số request cho mỗi case. Không cần quyền quản trị Ceph trên máy chạy tool; tạo user/bucket riêng trước theo bước 1.
+Nhập URL dạng `https://s3.example.com` (có thể thêm port), không kèm bucket, đường dẫn hoặc query. Access key và Private key được nhập ẩn; Private key ở đây là **S3 Secret access key**, không phải SSH private key. Số request lỗi là số nguyên từ 1 trở lên.
 
-Audit nhanh: `bash run.sh audit results/run-TIMESTAMP-PID.jsonl events.jsonl`.
+Tool tự thực hiện:
 
-**Tương thích schema:** audit cần `s3.events` với các cột site, cluster, gateway, eid, rid, user_id, status. Schema logging cũ ở thư mục gốc repository không tương đương; công cụ không tự migrate database.
+1. Gọi ListBuckets để phát hiện quyền truy cập và canonical owner ID nếu được phép.
+2. Thử tạo bucket mới `s3-check-<UUID>` và một object nhỏ. Không đổi policy/ACL và không ghi vào bucket có sẵn.
+3. Nếu tạo được fixture, luân phiên GET object không tồn tại (404, hoặc 403 nếu thiếu quyền), Range ngoài object (416), điều kiện If-Match không khớp (412).
+4. Nếu không tạo được fixture, chỉ GET tên object ngẫu nhiên không tồn tại. Chọn một bucket được liệt kê nếu có, nếu không dùng tên bucket ngẫu nhiên. Response dự kiến 403/404. Không yêu cầu bạn nhập thêm.
+5. Xóa object và bucket do chính lần chạy tạo thành công; không xóa nội dung hoặc bucket có sẵn. Nếu cleanup thất bại, bảng hiển thị tên bucket để bạn kiểm tra.
 
-Công cụ chạy trên máy có Python và kết nối tới gateway S3. Đối chiếu với schema `s3.events` trong bộ triển khai hiện có. Chưa xác nhận hệ thống đang chạy: cần thực thi với URL và tài khoản thực tế.
+Ví dụ bảng minh họa khi yêu cầu 6 request lỗi:
 
-## 1. Tạo hai user trên máy quản trị Ceph
+```text
+Phase    | Case                | HTTP | Count | Expected
+---------+---------------------+------+-------+---------
+setup    | discover            | 200  | 1     | YES
+setup    | create-test-bucket  | 200  | 1     | YES
+setup    | put-probe           | 200  | 1     | YES
+workload | missing-object      | 404  | 2     | YES
+workload | invalid-range       | 416  | 2     | YES
+workload | precondition-failed | 412  | 2     | YES
+cleanup  | delete-probe        | 204  | 1     | YES
+cleanup  | delete-test-bucket  | 204  | 1     | YES
+```
 
-Chạy từng lệnh, lưu access/secret key vào nơi quản lý bí mật. Không đưa output vào log chia sẻ. Nếu UID đã tồn tại, chọn UID mới; không sửa user đang dùng.
+Phần cuối hiển thị số request lỗi yêu cầu, số đã gửi, số HTTP 4xx/5xx thực nhận, tổng thao tác gồm setup/cleanup và trạng thái dọn dẹp. Request chuẩn bị/dọn dẹp được thống kê riêng: nhập 100 không có nghĩa toàn bộ lần chạy chỉ có 100 HTTP request. SDK redirect có thể tạo thêm HTTP request; log đếm thao tác SDK. Tool tắt retry thông thường, chạy tuần tự tối đa khoảng 10 request lỗi/giây.
+
+Nếu response bất ngờ trả 200, tool ghi đúng 200 và báo chưa đạt số lỗi; không tự gửi thêm vô hạn. Lỗi kết nối không tính là lỗi HTTP và dừng workload. Sai key được phát hiện ở bước đầu sẽ dừng. Có thể Ctrl+C trong workload để dừng và thử cleanup.
+
+## 3. Tùy chọn lưu file
+
+Thêm `--save` để lưu cả ba định dạng vào `results/`:
 
 ```bash
-radosgw-admin user create --uid=s3-acceptance-a --display-name='S3 acceptance A'
-radosgw-admin user create --uid=s3-acceptance-b --display-name='S3 acceptance B'
+bash run.sh --save
 ```
 
-Dùng credentials A tạo một bucket riêng bằng công cụ S3 đang dùng. Giữ bucket private, không cấp B quyền truy cập. A cần quyền đọc, ghi, liệt kê bucket để kiểm thử missing object trả 404. Nhập UID chính xác, bao gồm tenant nếu có. Không dùng bucket chứa dữ liệu thật.
-
-## 2. Chuẩn bị máy chạy
-
-Trong thư mục bộ công cụ, tạo môi trường Python rồi cài SDK. Trên Windows thay `python3` bằng `python`, dùng `.venv\Scripts\python.exe` thay `.venv/bin/python`.
+Hoặc chỉ định tên file JSONL; CSV và summary JSON dùng cùng tên gốc. Đường dẫn tương đối tính từ thư mục tool.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install boto3
-.venv/bin/python test_s3.py interactive run.jsonl
+bash run.sh --save results/site-a.jsonl
 ```
 
-Nhập endpoint, site, cluster, gateway đúng như log Vector; bucket, số request và hai bộ credentials. Key được nhập ẩn và chỉ giữ trong bộ nhớ. TLS được kiểm tra mặc định; với CA riêng cấu hình `AWS_CA_BUNDLE`. Không tắt xác minh TLS.
+- `site-a.csv`: bảng tổng hợp theo phase/case/HTTP, mở bằng Excel hoặc LibreOffice.
+- `site-a.jsonl`: từng thao tác, thời gian UTC, status, RGW request ID và edge request ID nếu response có; dùng để tự đối chiếu log.
+- `site-a.summary.json`: tổng số request, bucket, run ID, canonical owner ID nếu đọc được, tình trạng cleanup.
 
-Số request là số thao tác SDK được đo, chạy tuần tự, không retry SDK; redirect nội bộ nếu endpoint sai có thể tạo thêm HTTP request. Dùng đúng endpoint/region. Sáu trường hợp lặp vòng: PUT 200, GET 200, Range 206, object thiếu 404, user B bị từ chối 403, Range ngoài object 416. File kết quả ghi từng request, status và request ID. File đã tồn tại sẽ không bị ghi đè. Object nằm dưới prefix ngẫu nhiên `s3-acceptance/`; giữ lại để kiểm tra, sau đó chỉ xóa prefix của lần chạy đó.
+Không lưu credentials; không ghi đè file kết quả đã tồn tại. Trên Ubuntu, file kết quả chỉ tài khoản chạy có quyền truy cập mặc định.
 
-## 3. Mở rộng mã 400 và 500 trong lab
+## Giới hạn cần biết khi đối chiếu
 
-Không phải mọi số nguyên từ 200 đến 500 đều là response hợp lệ của S3. Bộ mặc định kiểm tra các mã thông dụng ở trên. Muốn kiểm tra 400/500, dùng manifest với thao tác và fixture lab đã được chuẩn bị để RGW trả đúng mã đó. Không tự gây lỗi dịch vụ sản xuất. Nếu chưa có fixture thì hai mã này **chưa được kiểm thử**.
+Canonical owner ID là định danh S3 server trả về, **không được xem là RGW UID đã xác minh**. Tool không truy vấn ClickHouse và không kết luận thống kê phía server đúng/sai. Thời gian và request ID trong JSONL giúp bạn tự đối chiếu.
 
-Chế độ manifest dùng AWS profile đã cấu hình trên máy, không ghi secret trong JSON. Ví dụ dưới chỉ dùng khi quản trị viên đã chuẩn bị object/đường dẫn gây lỗi 500 ở lab:
+Không thể đảm bảo tạo mã 500 trên hệ thống khỏe mạnh chỉ bằng thông tin S3 thông thường; tool không giả lập status hoặc gây hỏng backend để đạt mã 500. Các 5xx phát sinh thực tế vẫn được ghi nhận, nhưng được đánh dấu ngoài kỳ vọng của case. Một bộ credentials không đủ kiểm tra truy cập chéo hai UID. HTTPS xác minh certificate mặc định; CA riêng có thể cấu hình qua `AWS_CA_BUNDLE`. Region ký mặc định `us-east-1`; endpoint cần hỗ trợ cấu hình S3 tương ứng.
 
-```json
-{
-  "endpoint": "https://s3-lab.example.com",
-  "site": "lab", "cluster": "ceph-lab", "gateway": "gw-lab",
-  "cases": [{
-    "name": "controlled-rgw-500", "profile": "s3-test-a",
-    "operation": "get_object",
-    "params": {"Bucket": "test-private", "Key": "controlled-error"},
-    "status": 500, "uid": "s3-acceptance-a"
-  }]
-}
-```
+Exit code: `0` = workload đạt đủ lỗi và case dự kiến, cleanup thành công; `1` = workload/cleanup chưa đạt hoặc đã ngắt; `2` = đầu vào/file không hợp lệ; `130` = hủy khi đang nhập.
 
-```bash
-.venv/bin/python test_s3.py run cases.json run-500.jsonl
-```
-
-500 do gateway sinh trước RGW có thể không có request ID/UID; không thể đối chiếu bằng công cụ này và không được coi là PASS. Muốn bao phủ trường hợp này cần thêm edge request ID vào response và manifest. Không gán UID theo access key hay bucket owner. Với lỗi xác thực, UID có thể là `unknown`; chỉ kỳ vọng UID khi có bằng chứng RGW đã xác thực.
-
-## 4. Xuất log và đối chiếu
-
-Trên ClickHouse, chờ ít nhất 60 giây sau request cuối và chờ pipeline nạp đủ log. Thay khoảng UTC bằng thời gian chạy, mở rộng hai đầu để tránh lệch đồng hồ. Xuất từ một nguồn `s3.events` chuẩn, không ghép các replica thành nhiều bản sao.
-
-```bash
-clickhouse-client --query "SELECT site,cluster,gateway,eid,rid,user_id,status FROM s3.events WHERE ts >= toDateTime('2026-12-21 00:00:00','UTC') AND ts < toDateTime('2026-12-22 00:00:00','UTC') FORMAT JSONEachRow" > events.jsonl
-```
-
-Chuyển file về máy chạy và đối chiếu:
-
-```bash
-.venv/bin/python test_s3.py audit run.jsonl events.jsonl > audit.json
-```
-
-Exit code 0 chỉ khi mọi request có status mong muốn, đúng một event khớp site/cluster/gateway/request ID, đúng status và UID. Thiếu request ID, thiếu log, trùng log hoặc sai UID đều không PASS. Kiểm tra lại sau reconciliation nếu log đến muộn; không đổi UID kỳ vọng chỉ để đạt PASS. Cache có thể tái dùng request ID: kết quả trùng phải được điều tra, không tự khử trùng.
-
-Đây là đối chiếu từng request trong `s3.events`, chưa xác nhận snapshot 5 phút hoặc dashboard Grafana. Để nghiệm thu đầy đủ, cần thêm lần chạy với B được cấp đọc object do A sở hữu (GET phải ghi UID B), hai site, cache HIT/MISS, anonymous, log đến muộn và snapshot trước/sau reconciliation. Chạy grant quyền trong bucket test theo quy trình quản trị hiện hành, sau đó dùng manifest với profile B và UID B. Tổng request phải giữ nguyên sau reconciliation.
+Tham khảo hành vi GET/Range/If-Match: [Boto3 GetObject](https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html).

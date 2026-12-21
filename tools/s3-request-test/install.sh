@@ -7,5 +7,5 @@ if ! command -v python3 >/dev/null || ! python3 -m venv --help >/dev/null 2>&1; 
 fi
 python3 -m venv .venv || { echo 'Install python3-venv with apt, then retry.'; exit 1; }
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m unittest -v test_audit.py
+.venv/bin/python -m unittest discover -v
 echo 'Ready: bash run.sh'
