@@ -1,4 +1,4 @@
-# S3 Request Test v0.2.2 — Ubuntu 24.04
+# S3 Request Test v0.3.0 — Ubuntu 24.04
 
 Nhập URL, Access key, Private key (S3 Secret key), số request lỗi. Với HTTPS, tool hỏi thêm lựa chọn bỏ xác minh certificate ngay sau URL. Tool tự chọn trường hợp kiểm thử, chạy tuần tự và hiển thị bảng. Không cần ClickHouse, site, cluster, gateway, UID hoặc tên bucket. Các câu hỏi và thông báo trong script dùng tiếng Anh.
 
@@ -10,11 +10,11 @@ Chạy trên Ubuntu 24.04 có kết nối đến endpoint S3. Cài công cụ b�
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv curl
 BASE=https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads
-curl -fLO "$BASE/s3-request-test-0.2.2.tar.gz"
-curl -fLO "$BASE/s3-request-test-0.2.2.tar.gz.sha256"
-sha256sum -c s3-request-test-0.2.2.tar.gz.sha256
-tar -xzf s3-request-test-0.2.2.tar.gz
-cd s3-request-test-0.2.2
+curl -fLO "$BASE/s3-request-test-0.3.0.tar.gz"
+curl -fLO "$BASE/s3-request-test-0.3.0.tar.gz.sha256"
+sha256sum -c s3-request-test-0.3.0.tar.gz.sha256
+tar -xzf s3-request-test-0.3.0.tar.gz
+cd s3-request-test-0.3.0
 bash install.sh
 ```
 
@@ -122,6 +122,43 @@ Action: Certificate verification failed. Check expiry/hostname/CA; use --ca-bund
 `NETWORK` nghĩa là chưa nhận HTTP response, không phải mã HTTP 500. `--insecure` không khắc phục DNS, firewall, sai port hoặc sai credentials.
 
 Tham khảo tham số TLS `verify`: [Boto3 Session client](https://docs.aws.amazon.com/boto3/latest/reference/core/session.html).
+
+## 5. Chạy nhiều user từ file
+
+Sao chép file mẫu, sửa URL và credentials. `private_key` là S3 Secret access key. Giữ file chứa key ở máy chạy tool, không commit lên GitHub.
+
+```bash
+cp users.example.json users.json
+chmod 600 users.json
+nano users.json
+bash run.sh --config users.json
+# Kèm lưu kết quả riêng cho từng user
+bash run.sh --config users.json --save
+```
+
+Ví dụ cấu trúc:
+
+```json
+{
+  "url": "https://s3.example.com",
+  "insecure": true,
+  "error_requests": 50,
+  "users": [
+    {"name": "user-a", "access_key": "ACCESS_A", "private_key": "SECRET_A"},
+    {"name": "user-b", "access_key": "ACCESS_B", "private_key": "SECRET_B", "error_requests": 100}
+  ]
+}
+```
+
+`error_requests` ở cấp ngoài là mặc định cho mỗi user; giá trị trong user ghi đè mặc định. Ví dụ trên gửi 50 request lỗi cho user-a và 100 cho user-b, chưa tính setup/cleanup. `name` là nhãn hiển thị, không phải UID đã được xác minh; bỏ trống trường này sẽ dùng user-001, user-002. Mỗi tên phải duy nhất.
+
+Chế độ file không hỏi nhập tay. `insecure` mặc định `false`; đặt `true` để bỏ xác minh certificate và chỉ nhận một thông báo đầu lần chạy. Cảnh báo `InsecureRequestWarning` lặp được ẩn riêng trong lần chạy bypass, các cảnh báo khác vẫn giữ nguyên. Điều này cũng áp dụng khi chọn `y` trong chế độ nhập tay.
+
+Nếu dùng CA riêng, đặt `"ca_bundle": "lab-ca.pem"` và `"insecure": false`. Đường dẫn CA tương đối tính từ thư mục chứa file JSON. Không truyền thêm `--insecure` hoặc `--ca-bundle` khi có `--config`; TLS được lấy từ file để tránh mâu thuẫn cấu hình. URL dùng chung cho các user trong một file.
+
+Tool kiểm tra toàn bộ file trước khi gửi request, chạy các user tuần tự, hiển thị bảng từng user và bảng tổng kết cuối. User bị lỗi được đánh dấu FAIL và tiếp tục user kế tiếp; Ctrl+C trong workload dừng batch sau bước cleanup hiện tại. Chạy batch trả exit code 1 nếu có user không đạt hoặc bị ngắt.
+
+`bash run.sh --config users.json --save results/batch.jsonl` tạo `batch-user-001.jsonl`, `batch-user-001.csv`, `batch-user-001.summary.json`, rồi các file tương ứng cho user-002. JSONL và summary có nhãn user để đối chiếu. Không lưu lại credentials vào kết quả; không ghi đè file đã tồn tại. Không dùng `--save` thì chỉ hiển thị bảng. Đường dẫn config tương đối được tính từ thư mục tool, hoặc dùng đường dẫn tuyệt đối.
 
 ## Giới hạn cần biết khi đối chiếu
 

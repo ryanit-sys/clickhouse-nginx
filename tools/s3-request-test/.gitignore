@@ -4,3 +4,7 @@ results/
 *.jsonl
 audit.json
 cases.json
+users.json
+*.local.json
+*.json
+!users.example.json

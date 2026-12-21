@@ -8,6 +8,7 @@ import json
 import re
 import time
 import uuid
+import warnings
 from pathlib import Path
 from urllib.parse import urlsplit, quote
 
@@ -65,7 +66,7 @@ def validate_url(value):
 
 
 class Runner:
-    def __init__(self, client, output, sleep=time.sleep, secrets=(), tls_mode='verified'):
+    def __init__(self, client, output, sleep=time.sleep, secrets=(), tls_mode='verified', user='interactive'):
         self.client = client
         self.output = Path(output) if output else None
         self.sleep = sleep
@@ -77,10 +78,12 @@ class Runner:
         self.object_attempted = False
         self.secrets = secrets
         self.tls_mode = tls_mode
+        self.user = user
+        self.summary = {}
 
     def call(self, phase, name, operation, expected, **params):
         from botocore.exceptions import ClientError, BotoCoreError
-        row = dict(run=self.run_id, phase=phase, case=name,
+        row = dict(run=self.run_id, user=self.user, phase=phase, case=name,
                    started=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    expected_statuses=expected)
         response = {}
@@ -172,7 +175,7 @@ class Runner:
         workload = [r for r in self.rows if r['phase'] == 'workload']
         errors = sum(400 <= r.get('status', 0) <= 599 for r in workload)
         cleanup_ok = all(r['status_ok'] for r in self.rows if r['phase'] == 'cleanup')
-        summary = dict(run=self.run_id, requested_errors=count, attempted=len(workload),
+        summary = dict(run=self.run_id, user=self.user, requested_errors=count, attempted=len(workload),
                        actual_http_errors=errors, expected_cases_passed=sum(r['status_ok'] for r in workload),
                        workload_statuses=dict(collections.Counter(str(r.get('status', 'transport_error')) for r in workload)),
                        setup_requests=sum(r['phase'] == 'setup' for r in self.rows),
@@ -185,6 +188,7 @@ class Runner:
             category=r.get('error_category'), detail=r.get('error_detail'), hint=r.get('error_hint'))
             for r in self.rows if not r['status_ok'] and r.get('error_category')}.values())
         summary['diagnostics'] = diagnostics
+        self.summary = summary
         groups = collections.Counter((r['phase'], r['case'], str(r.get('status', 'NETWORK')),
                                       'YES' if r['status_ok'] else 'NO') for r in self.rows)
         table_rows = [(phase, case, status, count, ok) for (phase, case, status, ok), count in groups.items()]
@@ -226,8 +230,6 @@ def print_table(headers, rows):
 
 
 def interactive(output=None, insecure=None, ca_bundle=None):
-    import boto3
-    from botocore.config import Config
     if insecure and ca_bundle:
         raise ValueError('--insecure and --ca-bundle cannot be combined.')
     if ca_bundle and not Path(ca_bundle).is_file():
@@ -245,6 +247,15 @@ def interactive(output=None, insecure=None, ca_bundle=None):
     count = int(input('Number of error requests: ').strip())
     if not access or not secret or count < 1:
         raise ValueError('Keys must be nonempty; request count must be positive.')
+    ok, _ = run_user(endpoint, access, secret, count, output, insecure, ca_bundle)
+    return ok
+
+
+def run_user(endpoint, access, secret, count, output=None, insecure=False, ca_bundle=None,
+             user='interactive', announce_tls=True):
+    import boto3
+    from botocore.config import Config
+    from urllib3.exceptions import InsecureRequestWarning
     client = boto3.client('s3', endpoint_url=endpoint, aws_access_key_id=access,
                           verify=False if insecure else (ca_bundle or None),
                           aws_secret_access_key=secret, aws_session_token='', region_name='us-east-1',
@@ -256,6 +267,14 @@ def interactive(output=None, insecure=None, ca_bundle=None):
     print('Automatic setup, up to 10 error requests/second, then cleanup.')
     print('Setup and cleanup operations are counted separately.')
     mode = 'INSECURE (certificate verification disabled)' if insecure else ('verified with custom CA' if ca_bundle else 'verified')
-    if insecure:
+    if insecure and announce_tls:
         print('TLS certificate verification disabled for this run.')
-    return Runner(client, output, secrets=(access, secret), tls_mode=mode).execute(count)
+    runner = Runner(client, output, secrets=(access, secret), tls_mode=mode, user=user)
+    try:
+        with warnings.catch_warnings():
+            if insecure:
+                warnings.simplefilter('ignore', InsecureRequestWarning)
+            ok = runner.execute(count)
+        return ok, runner.summary
+    finally:
+        client.close()

@@ -1,0 +1,18 @@
+{
+  "url": "https://s3.example.com",
+  "insecure": false,
+  "error_requests": 50,
+  "users": [
+    {
+      "name": "user-a",
+      "access_key": "REPLACE_WITH_USER_A_ACCESS_KEY",
+      "private_key": "REPLACE_WITH_USER_A_SECRET_KEY"
+    },
+    {
+      "name": "user-b",
+      "access_key": "REPLACE_WITH_USER_B_ACCESS_KEY",
+      "private_key": "REPLACE_WITH_USER_B_SECRET_KEY",
+      "error_requests": 100
+    }
+  ]
+}
