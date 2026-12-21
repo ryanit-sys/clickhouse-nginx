@@ -5,10 +5,54 @@ from contextlib import nullcontext
 import datetime
 import getpass
 import json
+import re
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, quote
+
+
+def safe_detail(value, secrets=()):
+    text = str(value)
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, '[REDACTED]').replace(quote(secret, safe=''), '[REDACTED]')
+    text = re.sub(r'(https?://)[^\s/\"\']+@', r'\1[REDACTED]@', text)
+    text = re.sub(r'(https?://[^\s?\"\']+)\?[^\s\"\']+', r'\1?[REDACTED]', text)
+    return ' '.join(text.split())[:1500]
+
+
+def diagnose(exc, secrets=()):
+    chain, seen = [], set()
+    def visit(error):
+        if error is None or id(error) in seen or len(chain) >= 8:
+            return
+        seen.add(id(error))
+        chain.append(type(error).__name__ + ': ' + str(error))
+        for child in (getattr(error, '__cause__', None), getattr(error, '__context__', None),
+                      getattr(error, 'kwargs', {}).get('error'), getattr(error, 'reason', None)):
+            if isinstance(child, BaseException):
+                visit(child)
+    visit(exc)
+    message = safe_detail(' | '.join(chain), secrets)
+    raw = ' '.join(chain).lower()
+    if 'certificate_verify_failed' in raw or 'certificate verify failed' in raw:
+        category, hint = 'TLS_CERTIFICATE', 'Certificate verification failed. Check expiry/hostname/CA; use --ca-bundle CA.pem or --insecure for a self-signed lab site.'
+    elif 'ssl' in raw or 'tls' in raw:
+        category, hint = 'TLS_HANDSHAKE', 'Check HTTPS port and TLS configuration. --insecure only skips certificate verification.'
+    elif any(s in raw for s in ('gaierror', 'nameresolution', 'name or service not known', 'getaddrinfo', 'name resolution')):
+        category, hint = 'DNS', 'Check DNS or /etc/hosts on this machine and the endpoint hostname.'
+    elif 'proxy' in raw:
+        category, hint = 'PROXY', 'Check HTTPS_PROXY/HTTP_PROXY/NO_PROXY and proxy reachability.'
+    elif 'connecttimeout' in raw:
+        category, hint = 'CONNECT_TIMEOUT', 'Check routing, firewall and the endpoint port (connect timeout: 10 seconds).'
+    elif 'readtimeout' in raw:
+        category, hint = 'READ_TIMEOUT', 'Server did not respond in time (read timeout: 30 seconds). Check gateway/RGW health.'
+    elif 'refused' in raw:
+        category, hint = 'CONNECTION_REFUSED', 'Check that the endpoint service is listening on the specified port.'
+    else:
+        category, hint = 'CONNECTION', 'Check endpoint, DNS, routing, firewall and proxy settings; see the SDK error below.'
+    return dict(error_category=category, error_detail=message, error_hint=hint)
 
 
 def validate_url(value):
@@ -21,7 +65,7 @@ def validate_url(value):
 
 
 class Runner:
-    def __init__(self, client, output, sleep=time.sleep):
+    def __init__(self, client, output, sleep=time.sleep, secrets=(), tls_mode='verified'):
         self.client = client
         self.output = Path(output) if output else None
         self.sleep = sleep
@@ -31,6 +75,8 @@ class Runner:
         self.rows = []
         self.created = False
         self.object_attempted = False
+        self.secrets = secrets
+        self.tls_mode = tls_mode
 
     def call(self, phase, name, operation, expected, **params):
         from botocore.exceptions import ClientError, BotoCoreError
@@ -47,11 +93,15 @@ class Runner:
             row.update(status=meta['HTTPStatusCode'], rid=meta.get('RequestId', ''),
                        error_code=response.get('Error', {}).get('Code'),
                        edge_request_id=meta.get('HTTPHeaders', {}).get('x-request-id', ''))
+            if response.get('Error'):
+                row['error_detail'] = safe_detail(response['Error'].get('Message', ''), self.secrets)
+                row['error_category'] = safe_detail(response['Error'].get('Code', 'S3_ERROR'), self.secrets)
             body = response.get('Body')
             if hasattr(body, 'close'):
                 body.close()
         except (BotoCoreError, OSError) as exc:
             row['transport_error'] = type(exc).__name__
+            row.update(diagnose(exc, self.secrets))
         row['status_ok'] = row.get('status') in expected
         self.rows.append(row)
         if self.log:
@@ -130,19 +180,29 @@ class Runner:
                        total_sdk_operations=len(self.rows), cleanup_ok=cleanup_ok,
                        bucket=self.bucket, created_bucket=self.created,
                        canonical_owner_id=locals().get('owner'),
-                       aborted=aborted)
+                       aborted=aborted, tls_mode=self.tls_mode)
+        diagnostics = list({(r.get('error_category'), r.get('error_detail'), r.get('error_hint')): dict(
+            category=r.get('error_category'), detail=r.get('error_detail'), hint=r.get('error_hint'))
+            for r in self.rows if not r['status_ok'] and r.get('error_category')}.values())
+        summary['diagnostics'] = diagnostics
         groups = collections.Counter((r['phase'], r['case'], str(r.get('status', 'NETWORK')),
                                       'YES' if r['status_ok'] else 'NO') for r in self.rows)
         table_rows = [(phase, case, status, count, ok) for (phase, case, status, ok), count in groups.items()]
         print('\nRun:', self.run_id)
         print('Canonical owner ID:', locals().get('owner') or 'Unavailable')
         print('Bucket:', self.bucket)
+        print('TLS:', self.tls_mode)
         print_table(('Phase', 'Case', 'HTTP', 'Count', 'Expected'), table_rows)
         print(f'Requested errors: {count} | Workload attempts: {len(workload)} | Actual HTTP errors: {errors}')
         print(f'Total SDK operations (including setup/cleanup): {len(self.rows)}')
         print('Cleanup:', ('OK' if self.created else 'Not needed') if cleanup_ok else 'FAILED - inspect bucket ' + self.bucket)
         if aborted:
             print(aborted)
+        for item in diagnostics:
+            print('\nError:', item['category'])
+            print('Detail:', item['detail'])
+            if item['hint']:
+                print('Action:', item['hint'])
         if self.output:
             with summary_path.open('x', encoding='utf-8') as out:
                 json.dump(summary, out, indent=2)
@@ -165,9 +225,13 @@ def print_table(headers, rows):
             print('-+-'.join('-' * width for width in widths))
 
 
-def interactive(output=None):
+def interactive(output=None, insecure=False, ca_bundle=None):
     import boto3
     from botocore.config import Config
+    if insecure and ca_bundle:
+        raise ValueError('--insecure and --ca-bundle cannot be combined.')
+    if ca_bundle and not Path(ca_bundle).is_file():
+        raise ValueError('CA bundle file does not exist: ' + ca_bundle)
     endpoint = validate_url(input('URL: ').strip())
     access = getpass.getpass('Access key: ').strip()
     secret = getpass.getpass('Private key (S3 Secret key): ').strip()
@@ -175,6 +239,7 @@ def interactive(output=None):
     if not access or not secret or count < 1:
         raise ValueError('Keys must be nonempty; request count must be positive.')
     client = boto3.client('s3', endpoint_url=endpoint, aws_access_key_id=access,
+                          verify=False if insecure else (ca_bundle or None),
                           aws_secret_access_key=secret, aws_session_token='', region_name='us-east-1',
                           config=Config(signature_version='s3v4', retries={'total_max_attempts': 1},
                                         connect_timeout=10, read_timeout=30,
@@ -183,4 +248,7 @@ def interactive(output=None):
                                         s3={'addressing_style': 'path'}))
     print('Automatic setup, up to 10 error requests/second, then cleanup.')
     print('Setup and cleanup operations are counted separately.')
-    return Runner(client, output).execute(count)
+    mode = 'INSECURE (certificate verification disabled)' if insecure else ('verified with custom CA' if ca_bundle else 'verified')
+    if insecure:
+        print('TLS certificate verification disabled for this run (--insecure).')
+    return Runner(client, output, secrets=(access, secret), tls_mode=mode).execute(count)

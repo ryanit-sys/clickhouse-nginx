@@ -10,6 +10,9 @@ def main():
     parser = argparse.ArgumentParser(description='S3 tester: URL, Access key, Private key, error count.')
     parser.add_argument('--save', nargs='?', const='AUTO', metavar='FILE.jsonl',
                         help='Save JSONL, summary JSON and CSV (default: results/run-TIMESTAMP-PID.jsonl).')
+    tls = parser.add_mutually_exclusive_group()
+    tls.add_argument('--insecure', action='store_true', help='Skip TLS certificate verification for this run.')
+    tls.add_argument('--ca-bundle', metavar='CA.pem', help='Verify TLS using a custom CA bundle.')
     args = parser.parse_args()
     output = args.save
     if output == 'AUTO':
@@ -19,7 +22,7 @@ def main():
         parser.error('--save filename must end in .jsonl')
     os.umask(0o077)
     try:
-        return 0 if interactive(output) else 1
+        return 0 if interactive(output, insecure=args.insecure, ca_bundle=args.ca_bundle) else 1
     except (ValueError, OSError) as exc:
         print(f'Cannot run: {exc}', file=sys.stderr)
         return 2

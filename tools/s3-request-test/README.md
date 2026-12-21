@@ -1,4 +1,4 @@
-# S3 Request Test v0.2.0 — Ubuntu 24.04
+# S3 Request Test v0.2.1 — Ubuntu 24.04
 
 Nhập **4 thông tin**: URL, Access key, Private key (S3 Secret key), số request lỗi. Tool tự chọn trường hợp kiểm thử, chạy tuần tự và hiển thị bảng. Không cần ClickHouse, site, cluster, gateway, UID hoặc tên bucket.
 
@@ -10,11 +10,11 @@ Chạy trên Ubuntu 24.04 có kết nối đến endpoint S3. Cài công cụ b�
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv curl
 BASE=https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads
-curl -fLO "$BASE/s3-request-test-0.2.0.tar.gz"
-curl -fLO "$BASE/s3-request-test-0.2.0.tar.gz.sha256"
-sha256sum -c s3-request-test-0.2.0.tar.gz.sha256
-tar -xzf s3-request-test-0.2.0.tar.gz
-cd s3-request-test-0.2.0
+curl -fLO "$BASE/s3-request-test-0.2.1.tar.gz"
+curl -fLO "$BASE/s3-request-test-0.2.1.tar.gz.sha256"
+sha256sum -c s3-request-test-0.2.1.tar.gz.sha256
+tar -xzf s3-request-test-0.2.1.tar.gz
+cd s3-request-test-0.2.1
 bash install.sh
 ```
 
@@ -76,6 +76,40 @@ bash run.sh --save results/site-a.jsonl
 - `site-a.summary.json`: tổng số request, bucket, run ID, canonical owner ID nếu đọc được, tình trạng cleanup.
 
 Không lưu credentials; không ghi đè file kết quả đã tồn tại. Trên Ubuntu, file kết quả chỉ tài khoản chạy có quyền truy cập mặc định.
+
+## 4. Cert tự ký và báo lỗi chi tiết
+
+Bỏ xác minh TLS certificate cho lần chạy này, vẫn chỉ hỏi 4 thông tin:
+
+```bash
+bash run.sh --insecure
+# Kèm lưu kết quả
+bash run.sh --insecure --save
+```
+
+`--insecure` bỏ kiểm tra CA/hostname/hạn certificate; kết nối HTTPS vẫn được mã hóa nhưng không xác minh danh tính server. Tool ghi rõ chế độ này trên terminal và trong summary. Mặc định vẫn xác minh certificate, không tự chuyển sang insecure khi gặp lỗi.
+
+Nếu có file CA, có thể giữ xác minh TLS bằng:
+
+```bash
+bash run.sh --ca-bundle /path/to/lab-ca.pem --save
+```
+
+Không dùng đồng thời `--insecure` và `--ca-bundle`. Có thể tiếp tục dùng biến `AWS_CA_BUNDLE` khi không truyền hai tùy chọn này.
+
+Sau bảng, lỗi ngoài kỳ vọng có phần `Error`, `Detail`, `Action`: phân biệt lỗi certificate, TLS handshake, DNS, proxy, connection refused, connect timeout, read timeout; lỗi S3 có code và message từ server. JSONL lưu chi tiết theo request, summary JSON lưu danh sách chẩn đoán; CSV vẫn là bảng tổng hợp. Credentials đã nhập và query URL được che trong chi tiết lỗi.
+
+Ví dụ minh họa:
+
+```text
+Error: TLS_CERTIFICATE
+Detail: SSLError: SSL validation failed ... CERTIFICATE_VERIFY_FAILED ... self-signed certificate
+Action: Certificate verification failed. Check expiry/hostname/CA; use --ca-bundle CA.pem or --insecure for a self-signed lab site.
+```
+
+`NETWORK` nghĩa là chưa nhận HTTP response, không phải mã HTTP 500. `--insecure` không khắc phục DNS, firewall, sai port hoặc sai credentials.
+
+Tham khảo tham số TLS `verify`: [Boto3 Session client](https://docs.aws.amazon.com/boto3/latest/reference/core/session.html).
 
 ## Giới hạn cần biết khi đối chiếu
 
