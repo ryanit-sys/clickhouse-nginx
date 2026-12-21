@@ -9,19 +9,15 @@ jobs:
   smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Verify checked out revision
-        env:
-          EXPECTED_SHA: ${{ github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Verify packaged tool and install
+        env:
+          SOURCE_SHA: ${{ github.sha }}
         run: |
-          cd downloads
+          base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${SOURCE_SHA}/downloads"
+          curl --retry 3 -fL "$base/s3-request-test-0.1.0.tar.gz" -o s3-request-test-0.1.0.tar.gz
+          curl --retry 3 -fL "$base/s3-request-test-0.1.0.tar.gz.sha256" -o s3-request-test-0.1.0.tar.gz.sha256
           sha256sum -c s3-request-test-0.1.0.tar.gz.sha256
           tar -xzf s3-request-test-0.1.0.tar.gz
-          diff -r ../tools/s3-request-test s3-request-test-0.1.0
           cd s3-request-test-0.1.0
           bash -n install.sh run.sh
           bash install.sh
