@@ -91,13 +91,13 @@ class RunnerTests(unittest.TestCase):
                 self.assertFalse(runner.execute(3))
             self.assertNotIn('status', runner.rows[0])
 
-    def test_exactly_four_inputs(self):
-        with patch('builtins.input', side_effect=['https://s3.example.com', '5']) as ordinary, \
+    def test_https_inputs_include_certificate_choice(self):
+        with patch('builtins.input', side_effect=['https://s3.example.com', '', '5']) as ordinary, \
              patch('getpass.getpass', side_effect=['access', 'secret']) as hidden, \
              patch('boto3.client'), patch.object(Runner, 'execute', return_value=True) as execute, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(interactive())
-            self.assertEqual(ordinary.call_count + hidden.call_count, 4)
+            self.assertEqual(ordinary.call_count + hidden.call_count, 5)
             execute.assert_called_once_with(5)
 
     def test_url_validation(self):

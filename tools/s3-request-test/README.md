@@ -1,6 +1,6 @@
-# S3 Request Test v0.2.1 — Ubuntu 24.04
+# S3 Request Test v0.2.2 — Ubuntu 24.04
 
-Nhập **4 thông tin**: URL, Access key, Private key (S3 Secret key), số request lỗi. Tool tự chọn trường hợp kiểm thử, chạy tuần tự và hiển thị bảng. Không cần ClickHouse, site, cluster, gateway, UID hoặc tên bucket.
+Nhập URL, Access key, Private key (S3 Secret key), số request lỗi. Với HTTPS, tool hỏi thêm lựa chọn bỏ xác minh certificate ngay sau URL. Tool tự chọn trường hợp kiểm thử, chạy tuần tự và hiển thị bảng. Không cần ClickHouse, site, cluster, gateway, UID hoặc tên bucket. Các câu hỏi và thông báo trong script dùng tiếng Anh.
 
 ## 1. Tải và cài
 
@@ -10,11 +10,11 @@ Chạy trên Ubuntu 24.04 có kết nối đến endpoint S3. Cài công cụ b�
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv curl
 BASE=https://raw.githubusercontent.com/ryanit-sys/clickhouse-nginx/main/downloads
-curl -fLO "$BASE/s3-request-test-0.2.1.tar.gz"
-curl -fLO "$BASE/s3-request-test-0.2.1.tar.gz.sha256"
-sha256sum -c s3-request-test-0.2.1.tar.gz.sha256
-tar -xzf s3-request-test-0.2.1.tar.gz
-cd s3-request-test-0.2.1
+curl -fLO "$BASE/s3-request-test-0.2.2.tar.gz"
+curl -fLO "$BASE/s3-request-test-0.2.2.tar.gz.sha256"
+sha256sum -c s3-request-test-0.2.2.tar.gz.sha256
+tar -xzf s3-request-test-0.2.2.tar.gz
+cd s3-request-test-0.2.2
 bash install.sh
 ```
 
@@ -79,7 +79,19 @@ Không lưu credentials; không ghi đè file kết quả đã tồn tại. Trê
 
 ## 4. Cert tự ký và báo lỗi chi tiết
 
-Bỏ xác minh TLS certificate cho lần chạy này, vẫn chỉ hỏi 4 thông tin:
+Chỉ cần `bash run.sh`. Ngay sau URL HTTPS, tool hỏi bằng tiếng Anh:
+
+```text
+URL: https://s3.example.com
+Skip TLS certificate verification? [y/N]: y
+Access key:
+Private key (S3 Secret key):
+Number of error requests: 200
+```
+
+Nhập `y` để bỏ xác minh certificate cho lần chạy đó; `n` hoặc Enter để giữ xác minh. Nhập sai lựa chọn sẽ hỏi lại. URL HTTP không có câu hỏi certificate. Lựa chọn không lưu qua lần chạy sau.
+
+Các tham số cũ vẫn hoạt động; nếu truyền `--insecure` hoặc `--ca-bundle`, tool không hỏi lại:
 
 ```bash
 bash run.sh --insecure

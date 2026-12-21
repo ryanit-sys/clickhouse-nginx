@@ -225,7 +225,7 @@ def print_table(headers, rows):
             print('-+-'.join('-' * width for width in widths))
 
 
-def interactive(output=None, insecure=False, ca_bundle=None):
+def interactive(output=None, insecure=None, ca_bundle=None):
     import boto3
     from botocore.config import Config
     if insecure and ca_bundle:
@@ -233,6 +233,13 @@ def interactive(output=None, insecure=False, ca_bundle=None):
     if ca_bundle and not Path(ca_bundle).is_file():
         raise ValueError('CA bundle file does not exist: ' + ca_bundle)
     endpoint = validate_url(input('URL: ').strip())
+    if insecure is None and not ca_bundle and endpoint.startswith('https://'):
+        while True:
+            answer = input('Skip TLS certificate verification? [y/N]: ').strip().lower()
+            if answer in ('', 'n', 'no', 'y', 'yes'):
+                insecure = answer in ('y', 'yes')
+                break
+            print('Enter y or n (Enter = no).')
     access = getpass.getpass('Access key: ').strip()
     secret = getpass.getpass('Private key (S3 Secret key): ').strip()
     count = int(input('Number of error requests: ').strip())
@@ -250,5 +257,5 @@ def interactive(output=None, insecure=False, ca_bundle=None):
     print('Setup and cleanup operations are counted separately.')
     mode = 'INSECURE (certificate verification disabled)' if insecure else ('verified with custom CA' if ca_bundle else 'verified')
     if insecure:
-        print('TLS certificate verification disabled for this run (--insecure).')
+        print('TLS certificate verification disabled for this run.')
     return Runner(client, output, secrets=(access, secret), tls_mode=mode).execute(count)

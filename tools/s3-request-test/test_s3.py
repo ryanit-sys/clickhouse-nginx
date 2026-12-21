@@ -11,7 +11,7 @@ def main():
     parser.add_argument('--save', nargs='?', const='AUTO', metavar='FILE.jsonl',
                         help='Save JSONL, summary JSON and CSV (default: results/run-TIMESTAMP-PID.jsonl).')
     tls = parser.add_mutually_exclusive_group()
-    tls.add_argument('--insecure', action='store_true', help='Skip TLS certificate verification for this run.')
+    tls.add_argument('--insecure', action='store_true', default=None, help='Skip TLS certificate verification without prompting.')
     tls.add_argument('--ca-bundle', metavar='CA.pem', help='Verify TLS using a custom CA bundle.')
     args = parser.parse_args()
     output = args.save

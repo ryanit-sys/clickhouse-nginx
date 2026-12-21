@@ -20,6 +20,37 @@ from auto_s3 import diagnose, interactive, Runner
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_interactive_tls_choice(self):
+        for answer, expected in (('', None), ('n', None), ('y', False), ('YES', False)):
+            with self.subTest(answer=answer), \
+                 patch('builtins.input', side_effect=['https://s3.example.com', answer, '1']), \
+                 patch('getpass.getpass', side_effect=['access', 'secret']), \
+                 patch('boto3.client') as factory, patch.object(Runner, 'execute', return_value=True), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(interactive())
+                self.assertIs(factory.call_args.kwargs['verify'], expected)
+
+    def test_invalid_choice_reprompts(self):
+        with patch('builtins.input', side_effect=['https://s3.example.com', 'maybe', 'y', '1']), \
+             patch('getpass.getpass', side_effect=['access', 'secret']), \
+             patch('boto3.client') as factory, patch.object(Runner, 'execute', return_value=True), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(interactive())
+            self.assertIs(factory.call_args.kwargs['verify'], False)
+
+    def test_no_tls_question_for_http_or_explicit_ca(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ca = Path(tmp) / 'ca.pem'
+            ca.touch()
+            for url, bundle in (('http://s3.example.com', None), ('https://s3.example.com', str(ca))):
+                with patch('builtins.input', side_effect=[url, '1']) as ordinary, \
+                     patch('getpass.getpass', side_effect=['access', 'secret']), \
+                     patch('boto3.client') as factory, patch.object(Runner, 'execute', return_value=True), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(interactive(ca_bundle=bundle))
+                    self.assertEqual(factory.call_args.kwargs['verify'], bundle)
+                    self.assertEqual(ordinary.call_count, 2)
+
     def test_nested_dns_and_redaction(self):
         error = EndpointConnectionError(endpoint_url='https://user:password@example.com/?token=secret',
                                         error=socket.gaierror(-2, 'Name or service not known'))

@@ -2,7 +2,7 @@
 
 ## S3 request test tool — Ubuntu 24.04
 
-See [the quick-start guide](tools/s3-request-test/README.md) or download [v0.2.1](downloads/s3-request-test-0.2.1.tar.gz). Enter only URL, Access key, Private key (S3 Secret key), and error request count. The tool selects test cases and displays a result table; use `bash run.sh --save` for CSV, JSONL and JSON files. No ClickHouse connection or UID input is required. Real backend 500 errors cannot be forced by the normal S3 workload.
+See [the quick-start guide](tools/s3-request-test/README.md) or download [v0.2.2](downloads/s3-request-test-0.2.2.tar.gz). Enter URL, Access key, Private key (S3 Secret key), and error request count. HTTPS endpoints include an interactive certificate-verification choice; press Enter to keep verification enabled. The tool selects test cases and displays a result table; use `bash run.sh --save` for CSV, JSONL and JSON files. No ClickHouse connection or UID input is required. Real backend 500 errors cannot be forced by the normal S3 workload.
 
 Centralized Nginx S3 access logging on Ubuntu 22.04 LTS using one ClickHouse server and one existing Nginx server. Vector runs on Nginx; an existing Grafana instance is used for visualization.
 

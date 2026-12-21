@@ -14,11 +14,11 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
         run: |
           base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${SOURCE_SHA}/downloads"
-          curl --retry 3 -fL "$base/s3-request-test-0.2.1.tar.gz" -o s3-request-test-0.2.1.tar.gz
-          curl --retry 3 -fL "$base/s3-request-test-0.2.1.tar.gz.sha256" -o s3-request-test-0.2.1.tar.gz.sha256
-          sha256sum -c s3-request-test-0.2.1.tar.gz.sha256
-          tar -xzf s3-request-test-0.2.1.tar.gz
-          cd s3-request-test-0.2.1
+          curl --retry 3 -fL "$base/s3-request-test-0.2.2.tar.gz" -o s3-request-test-0.2.2.tar.gz
+          curl --retry 3 -fL "$base/s3-request-test-0.2.2.tar.gz.sha256" -o s3-request-test-0.2.2.tar.gz.sha256
+          sha256sum -c s3-request-test-0.2.2.tar.gz.sha256
+          tar -xzf s3-request-test-0.2.2.tar.gz
+          cd s3-request-test-0.2.2
           bash -n install.sh run.sh
           bash install.sh
           bash run.sh --help
